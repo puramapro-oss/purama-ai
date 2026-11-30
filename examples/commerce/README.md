@@ -44,3 +44,10 @@ Ouvrir l’URL locale affichée et choisir un poste, un incident puis l’action
 ```sh
 node --test examples/commerce/assistant-poste.test.mjs examples/commerce/hote-local.test.mjs
 ```
+
+Pour rejouer le client avec le serveur KARTA du dépôt, exécuter les commandes suivantes depuis `karta/`. Les trois parcours dédiés réutilisent le serveur HTTP, les migrations SQL appliquées à PGlite et le SDK fournisseur avec transport local simulé. Ils couvrent également un appel relu après coup, un changement de procédure sous le même UUID, l’isolation de projets et une annulation antérieure à la création.
+
+```sh
+npm ci
+npm test -- test/publicApiTransport.test.ts test/publicApiSql.test.ts test/publicApiIntegration.test.ts
+```

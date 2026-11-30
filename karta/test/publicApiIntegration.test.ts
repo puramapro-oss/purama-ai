@@ -1,4 +1,5 @@
 import { once } from "node:events";
+import { createWorkstationClient } from "../../examples/commerce/assistant-poste.mjs";
 import { readFile } from "node:fs/promises";
 import { request as httpRequest, type Server } from "node:http";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -113,6 +114,20 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 afterAll(async () => { await fixture?.close(); });
+
+// The application-facing origin is fixed. Only the test transport maps it to this loopback server.
+function workstationClient(server: Server, key = keyA.key) {
+  const origin = "https://workstation.invalid";
+  return createWorkstationClient({ origin, key, model: "qualified-model", async fetchImpl(url, init) {
+    expect(url.origin).toBe(origin);
+    expect(init.redirect).toBe("error");
+    const authorization = new Headers(init.headers).get("Authorization");
+    expect(authorization).toBe("Bearer " + key);
+    const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
+    const receipt = await call(server, url.pathname, init.method, body, key);
+    return new Response(receipt.raw, { status: receipt.status, headers: { "content-type": "application/json" } });
+  } });
+}
 
 describe("public HTTP → project authority → existing Council/CHEF → installed SDK", () => {
   it("isolates two projects of one owner and resumes after restart without another inference", async () => {
@@ -250,5 +265,41 @@ describe("public HTTP → project authority → existing Council/CHEF → instal
     expect((await query("SELECT state FROM purama_ai.model_consultation_calls")).rows[0].state).toBe("uncertain");
     expect((await query("SELECT actual_cost_micros FROM purama_ai.chef_budget_reservations")).rows[0].actual_cost_micros).toBeNull();
     expect(network).toHaveBeenCalledOnce();
+  });
+});
+
+
+describe("Workstation client → public HTTP → Council, with a fixture provider", () => {
+  it("reads its own result, isolates another project and resumes without a second provider call", async () => {
+    await provision();
+    const server = await listen();
+    const adapter = workstationClient(server);
+    const otherProject = workstationClient(server, keyB.key);
+    const start = await adapter.start(OPERATION, "caisse");
+    expect(start).toMatchObject({ operationId: OPERATION, state: "reconciliation_required" });
+    expect(start).not.toHaveProperty("answer");
+    expect(network).toHaveBeenCalledOnce();
+    expect(await otherProject.read(OPERATION)).toMatchObject({ state: "not_found" });
+    expect(await adapter.read(OPERATION)).toEqual(start);
+    expect(await adapter.start(OPERATION, "caisse")).toEqual(start);
+    expect(await adapter.start(OPERATION, "drive")).toMatchObject({ state: "conflict" });
+    const cancel = await adapter.cancel(OPERATION);
+    expect(cancel.operationId).toBe(OPERATION);
+    expect(cancel).not.toHaveProperty("answer");
+    expect(network).toHaveBeenCalledOnce();
+  });
+
+  it("returns unavailable when the public API is closed", async () => {
+    const adapter = workstationClient(await listen(false));
+    expect(await adapter.start(OPERATION, "drive")).toEqual({ operationId: OPERATION, state: "unavailable" });
+    expect(network).not.toHaveBeenCalled();
+  });
+
+  it("acknowledges cancellation before creation and preserves it on the next start", async () => {
+    await provision();
+    const adapter = workstationClient(await listen());
+    expect(await adapter.cancel(OPERATION)).toMatchObject({ state: "cancelled", cancelRequested: true });
+    expect(await adapter.start(OPERATION, "drive")).toMatchObject({ state: "cancelled" });
+    expect(network).not.toHaveBeenCalled();
   });
 });
