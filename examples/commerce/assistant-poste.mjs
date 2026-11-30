@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 // Fixed, fictional procedures. A shared device selects a button, never a free-text field.
-const procedures = new Map([
+const tutorialProcedures = new Map([
   ['caisse', 'Magasin fictif. Procédure approuvée pour un ticket illisible : garder la caisse disponible, proposer un duplicata par le menu prévu, puis solliciter le responsable en cas d’échec. Reformule uniquement ces étapes en français simple.'],
   ['drive', 'Magasin fictif. Procédure approuvée pour un emplacement de retrait introuvable : vérifier la signalétique, consulter le plan local puis demander de l’aide à l’accueil. Reformule uniquement ces étapes en français simple.'],
 ]);
@@ -63,7 +63,14 @@ function errorState(status) {
 }
 
 /** Server-side only. The operator configures the origin, project key and authorised model. */
-export function createWorkstationClient({ origin, key, model, fetchImpl = fetch }) {
+export function createWorkstationClient({ origin, key, model, fetchImpl = fetch, trustedProcedures = tutorialProcedures }) {
+  const procedures = new Map(trustedProcedures);
+  for (const [id, prompt] of procedures) {
+    if (typeof id !== 'string' || !/^[a-z][a-z-]{0,63}$(?![\s\S])/.test(id)
+      || typeof prompt !== 'string' || !prompt.trim() || prompt.length > 8000) {
+      throw new TypeError('Catalogue serveur invalide.');
+    }
+  }
   const endpoint = new URL(origin);
   if (endpoint.protocol !== 'https:' || endpoint.href !== endpoint.origin + '/'
     || typeof key !== 'string' || !keyPattern.test(key)
@@ -114,7 +121,7 @@ export function createWorkstationClient({ origin, key, model, fetchImpl = fetch 
 
   async function start(inputId, procedure) {
     const operationId = checkId(inputId);
-    if (!procedures.has(procedure)) throw new TypeError('Choisir caisse ou drive.');
+    if (!procedures.has(procedure)) throw new TypeError('Procédure inconnue.');
     let catalog;
     try {
       const { status, body } = await request('models', 'GET', undefined, 22000);

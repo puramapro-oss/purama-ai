@@ -30,3 +30,17 @@ Un résultat perdu, illisible ou incertain après une écriture déclenche une s
 ```sh
 node --test examples/commerce/assistant-poste.test.mjs
 ```
+
+## Tester le guide ONE sur un seul ordinateur
+
+Pour faire fonctionner les quatre exercices du [poste de travail PURAMA ONE](https://github.com/puramapro-oss/purama-one/tree/6c3bb5f6e502652c33fdfa3dfc300c8dfde87414/public/iao-poste), fournir une copie de son dossier `public/iao-poste` dont l’interface prend en charge la capacité `purama-workstation-rephrase`. La version du guide doit afficher l’action de reformulation lorsque cette capacité est déclarée.
+
+```sh
+node examples/commerce/hote-local.mjs /chemin/vers/purama-one/public/iao-poste
+```
+
+Ouvrir l’URL locale affichée et choisir un poste, un incident puis l’action de reformulation. L’hôte écoute sur un port éphémère de `127.0.0.1`. Il utilise le même catalogue pour servir la procédure au navigateur et préparer la consultation côté serveur. Le navigateur envoie uniquement l’identifiant de la fiche. Chaque demande passe par le client serveur IAO et son contrôle du catalogue, avec un transport simulé en mémoire. La réponse est une présentation déterministe des étapes de la fiche et de sa consigne d’escalade. Le texte d’origine reste la référence du poste. Aucune configuration de clé ou de fournisseur n’est nécessaire. L’hôte ne conserve aucun identifiant après la requête. Redémarrer l’hôte après mise à jour des fichiers ONE, puis arrêter la commande pour fermer le service.
+
+```sh
+node --test examples/commerce/assistant-poste.test.mjs examples/commerce/hote-local.test.mjs
+```
