@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { config } from "../config.js";
 import type { AgentDecision, AnyToolDefinition } from "../engine/types.js";
-import { schemaForTool, validateToolParams } from "../engine/tool-input.js";
+import { schemaForTool, validateProgrammaticToolParams, validateToolParams } from "../engine/tool-input.js";
 import { bounded } from "../runtime/lifecycle.js";
 import type { ClaudeClient, ClaudeDecideInput } from "./types.js";
 import { buildAssistantSystemPrompt } from "./assistant-policy.js";
@@ -10,6 +10,7 @@ import { configuredModelCatalog, normalizeModelCatalog, resolveModelExecutionPla
 import { createLmStudioTransport, type LmStudioOptions } from "./lmstudio.js";
 import { applyPublicPromptCache, parseAnthropicPromptCacheMode } from "./prompt-cache.js";
 import { isDirectToolCaller, parseProgrammaticReadsMode, runProgrammaticReads, useProgrammaticReads } from "./programmatic.js";
+import { prepareNativeToolSearch, toolSearchDecisionBlocks } from "./tool-search.js";
 
 /**
  * Client Claude réel (tool-use natif Anthropic). Structurellement complet et prêt à l'emploi —
@@ -90,7 +91,7 @@ export function createRealClaudeClient(options: {
       // Reuse the existing monotonic runtime bound. The SDK's fetch timeout
       // ends at headers; awaiting the full APIPromise also covers JSON/error
       // body consumption and discards late results from non-cooperative I/O.
-      const result = await bounded<{ model: string; response: Anthropic.Message } | { model: string; decision: AgentDecision }>(async signal => {
+      const result = await bounded<{ model: string; response: Anthropic.Message; searchNames?: ReadonlySet<string> } | { model: string; decision: AgentDecision }>(async signal => {
         // Select after admission so pre-cancelled calls do not read context;
         // keep the same selected model for the request and its usage receipt.
         const model = plan?.model ?? local?.model ?? selectModel(input);
@@ -120,9 +121,14 @@ export function createRealClaudeClient(options: {
           });
           return { model, decision };
         }
-        const send = () => client.messages.create(request, { signal, timeout: requestTimeoutMs, maxRetries: 0 });
+        const search = prepareNativeToolSearch(providerTools, nativePromptCache && modelCatalog.some(entry =>
+          entry.model === model && Object.hasOwn(entry, "toolSearch") && entry.toolSearch === true));
+        // The pinned SDK predates server-side tool search. Keep the newer wire
+        // shape isolated here, as for the hosted programmatic transport above.
+        const wireRequest = search ? { ...request, tools: search.tools } as unknown as Anthropic.MessageCreateParamsNonStreaming : request;
+        const send = () => client.messages.create(wireRequest, { signal, timeout: requestTimeoutMs, maxRetries: 0 });
         const response = local ? await local.run(signal, input.tools.length > 0, send) : await send();
-        return { model, response };
+        return { model, response, searchNames: search?.names };
       }, requestTimeoutMs, input.signal)
         .catch(() => {
           // Neither a provider response nor a caller's abort reason is safe
@@ -133,17 +139,16 @@ export function createRealClaudeClient(options: {
         });
 
       if ("decision" in result) return result.decision;
-      const { model, response } = result;
+      const { model, response, searchNames } = result;
 
       // Rejected/truncated decisions can still consume provider tokens. Keep
       // their receipt before validating content, without another HTTP request.
       input.onUsage?.(normalizeModelUsage(response, model, client.baseURL));
-      if ((plan || local) && response.model !== model) {
+      if ((plan || local || searchNames) && response.model !== model) {
         throw new Error("Le fournisseur n’a pas confirmé le modèle choisi : aucune action exécutable");
       }
 
-      // This client requests only client tools, without stop sequences or a
-      // server-tool continuation loop. Never turn a truncated, paused, refused
+      // This decision path has no continuation loop. Never turn a truncated, paused, refused
       // or unknown completion into executable actions, even if its first tool
       // block is well formed. Do not retry a rejected decision automatically.
       if (response.stop_reason !== "end_turn" && response.stop_reason !== "tool_use") {
@@ -159,7 +164,8 @@ export function createRealClaudeClient(options: {
       const toolIds = new Set<string>();
       let summary = "";
 
-      for (const block of response.content) {
+      const blocks = searchNames ? toolSearchDecisionBlocks(response.content, searchNames) : response.content;
+      for (const block of blocks) {
         if (!block || typeof block !== "object") {
           throw new Error("Décision Claude invalide : bloc de contenu incorrect");
         }
@@ -181,7 +187,10 @@ export function createRealClaudeClient(options: {
           // Preflight the whole response before exposing any calls to KARTA.
           // Permission checks remain the engine's responsibility at execution
           // time; schema validity does not grant permission to execute.
-          try { validateToolParams(tool, block.input); }
+          try {
+            if (searchNames) validateProgrammaticToolParams(tool, block.input);
+            else validateToolParams(tool, block.input);
+          }
           catch { throw new Error("Décision Claude invalide : paramètres d'outil non conformes"); }
           toolIds.add(block.id);
           toolCalls.push({ tool: block.name, params: block.input });

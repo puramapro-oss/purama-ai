@@ -141,7 +141,7 @@ describe.each(specs)("$agent.type business context", spec => {
       expect(h.calls[2].operations).toContainEqual(["eq", "status", "draft"]);
     } else {
       expect(h.calls[1].operations).toContainEqual(["eq", "status", "identified"]);
-      expect(h.calls[1].operations).toContainEqual(["order", "ai_score", { ascending: false }]);
+      expect(h.calls[1].operations).toContainEqual(["order", "ai_score", { ascending: false, nullsFirst: false }]);
     }
   });
 
