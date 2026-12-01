@@ -1,4 +1,5 @@
-import { View, Text, ScrollView, TouchableOpacity, Alert, Share } from "react-native";
+import { useState } from "react";
+import { View, Text, ScrollView, TouchableOpacity, Alert, Linking, Platform, Share } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -20,6 +21,7 @@ function SettingsItem({ icon, label, onPress, color = "#fff", badge, testID }: S
     <TouchableOpacity
       testID={testID}
       onPress={onPress}
+      accessibilityRole="button"
       className="flex-row items-center py-3.5 px-1"
       activeOpacity={0.6}
     >
@@ -33,6 +35,36 @@ function SettingsItem({ icon, label, onPress, color = "#fff", badge, testID }: S
 
 export default function SettingsScreen() {
   const { profile, signOut } = useAuth();
+  const [permissionHelp, setPermissionHelp] = useState("");
+  const [policyUnavailable, setPolicyUnavailable] = useState(false);
+
+  const openDevicePermissions = async () => {
+    if (Platform.OS === "web") {
+      setPermissionHelp("Ouvrez les informations ou les réglages de ce site dans votre navigateur pour consulter et modifier ses autorisations.");
+      return;
+    }
+    if (Platform.OS !== "ios" && Platform.OS !== "android") {
+      setPermissionHelp("Ouvrez les réglages de confidentialité de votre système pour consulter les autorisations accordées à cette application.");
+      return;
+    }
+    setPermissionHelp("");
+    try {
+      await Linking.openSettings();
+    } catch {
+      setPermissionHelp(Platform.OS === "ios"
+        ? "Ouvrez manuellement Réglages, puis recherchez cette application pour consulter ses autorisations."
+        : "Ouvrez manuellement Paramètres, puis Applications. Sélectionnez cette application et ouvrez Autorisations.");
+    }
+  };
+
+  const openPrivacyPolicy = async () => {
+    setPolicyUnavailable(false);
+    try {
+      await Linking.openURL("https://purama-ai.purama.dev/politique-de-confidentialite");
+    } catch {
+      setPolicyUnavailable(true);
+    }
+  };
 
   const handleShare = async () => {
     try {
@@ -101,7 +133,15 @@ export default function SettingsScreen() {
         <GlassCard className="mb-4">
           <SettingsItem testID="settings-notifications" icon="notifications" label="Notifications" onPress={() => {}} />
           <View className="h-px bg-white/[0.06]" />
-          <SettingsItem testID="settings-privacy" icon="shield" label="Confidentialite" onPress={() => {}} />
+          <SettingsItem testID="settings-device-permissions" icon="shield-checkmark" label="Autorisations de l’application" onPress={openDevicePermissions} />
+          {permissionHelp !== "" && (
+            <Text accessibilityRole="alert" className="text-white/80 px-1 pb-3">{permissionHelp}</Text>
+          )}
+          <View className="h-px bg-white/[0.06]" />
+          <SettingsItem testID="settings-privacy" icon="shield" label="Politique de confidentialité" onPress={openPrivacyPolicy} />
+          {policyUnavailable && (
+            <Text accessibilityRole="alert" className="text-white/80 px-1 pb-3">Impossible d’ouvrir la politique de confidentialité. Réessayez en touchant son lien.</Text>
+          )}
           <View className="h-px bg-white/[0.06]" />
           <SettingsItem testID="settings-legal" icon="document-text" label="Mentions legales" onPress={() => {}} />
         </GlassCard>
