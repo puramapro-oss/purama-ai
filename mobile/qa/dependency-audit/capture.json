@@ -1,20 +1,20 @@
 {
   "schemaVersion": 1,
-  "observedCompletedAt": "2026-11-23T23:46:28.691Z",
+  "observedCompletedAt": "2026-12-01T06:58:54.517Z",
   "command": [
-    "node",
-    "/home/agent/.npm/_npx/5ed1df33febb5bb0/node_modules/npm/bin/npm-cli.js",
+    "npm",
     "audit",
     "--audit-level=high",
     "--json",
     "--fetch-retries=0",
-    "--fetch-timeout=30000"
+    "--fetch-timeout=30000",
+    "--registry=https://registry.npmjs.org"
   ],
   "cwd": "mobile",
   "exitCode": 0,
-  "node": "v24.22.3",
-  "npm": "11.9.0",
+  "node": "v26.0.0",
+  "npm": "11.12.1",
   "reportSha256": "4d0bac41e0a63520bbf55fca7aaa52e88e305183e32775b139ee2312bbc7d919",
-  "lockSha256": "26bd59c2ad7bc02bc34a019ef69f624bb737a0a2ba21de2190773a58e90e7b2a",
-  "scope": "Actual registry audit after upgrading the reviewed Glob/Minimatch aliases and the Expo CLI matcher; completion observed with exit0. No SDK upgrade, production action or registry suppression."
+  "lockSha256": "bb6049ce7608010df5a58a62db0df7012d2d38629cf5e4d6899d806713c4204c",
+  "scope": "Audit du registre npm après mise à jour de cross-spawn vers 7.1.2 dans le verrou mobile."
 }
