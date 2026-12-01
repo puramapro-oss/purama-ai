@@ -65,7 +65,7 @@ describe("reconcileStaleRuns — clôture des runs orphelins au démarrage (P0 2
     const after = Date.now();
 
     expect(capturedFilters.eq).toContainEqual(["status", "running"]); // jamais les terminés
-    const ltCall = capturedFilters.lt.find(([col]) => col === "created_at");
+    const ltCall = capturedFilters.lt.find(([col]) => col === "started_at");
     expect(ltCall).toBeDefined();
     const cutoff = new Date(String(ltCall![1])).getTime();
     // Fenêtre par défaut 1h : le cutoff doit être ~now-3600s (tolérance d'exécution du test)

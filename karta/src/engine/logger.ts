@@ -89,7 +89,7 @@ export async function reconcileStaleRuns(staleAfterMs: number = 3_600_000): Prom
       finished_at: new Date().toISOString(),
     })
     .eq("status", "running")
-    .lt("created_at", staleBefore)
+    .lt("started_at", staleBefore)
     .select("id");
 
   if (error) {
