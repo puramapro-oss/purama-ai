@@ -18,6 +18,8 @@ export interface ModelExecutionCapability {
   /** Exact native route/model qualified for programmatic tool calling.
    * Absence is unknown; ordinary server-side code execution is insufficient. */
   programmaticToolCalling?: true;
+  /** Host opt-in for native BM25 discovery on this exact model. */
+  toolSearch?: true;
 }
 export interface ModelExecutionPlan {
   model: string;
@@ -61,11 +63,12 @@ export function normalizeModelCatalog(value: unknown): ModelExecutionCapability[
     const property = Object.getOwnPropertyDescriptor(value, String(index));
     if (!property || !("value" in property)) return invalid();
     const row: unknown = property.value;
-    if (!plain(row) || Object.getOwnPropertyNames(row).some(key => !["model", "reasoning", "maxOutputTokens", "effortLevels", "programmaticToolCalling"].includes(key))
+    if (!plain(row) || Object.getOwnPropertyNames(row).some(key => !["model", "reasoning", "maxOutputTokens", "effortLevels", "programmaticToolCalling", "toolSearch"].includes(key))
       || typeof row.model !== "string" || !MODEL.test(row.model) || result.some(item => item.model === row.model)
       || !Number.isSafeInteger(row.maxOutputTokens) || Number(row.maxOutputTokens) < 1024 || Number(row.maxOutputTokens) > 65_536
       || typeof row.reasoning !== "string" || !["none", "budget", "adaptive"].includes(row.reasoning)
-      || (Object.hasOwn(row, "programmaticToolCalling") && row.programmaticToolCalling !== true)) return invalid();
+      || (Object.hasOwn(row, "programmaticToolCalling") && row.programmaticToolCalling !== true)
+      || (Object.hasOwn(row, "toolSearch") && row.toolSearch !== true)) return invalid();
     let effortLevels: ModelEffort[] | undefined;
     if (row.reasoning === "adaptive") {
       const levels = row.effortLevels;
@@ -82,6 +85,7 @@ export function normalizeModelCatalog(value: unknown): ModelExecutionCapability[
     } else if (Object.hasOwn(row, "effortLevels")) return invalid();
     result.push({ model: row.model, maxOutputTokens: Number(row.maxOutputTokens),
       reasoning: row.reasoning as ModelExecutionCapability["reasoning"], ...(effortLevels ? { effortLevels } : {}),
+      ...(Object.hasOwn(row, "toolSearch") ? { toolSearch: true as const } : {}),
       ...(Object.hasOwn(row, "programmaticToolCalling") && row.programmaticToolCalling === true
         ? { programmaticToolCalling: true as const } : {}) });
   }
