@@ -32,7 +32,8 @@ prospection en masse requiert toujours validation humaine en dessous du niveau d
         .select("id, name, email, niche, ai_score")
         .eq("user_id", userId)
         .eq("status", "identified")
-        .order("ai_score", { ascending: false })
+        .order("ai_score", { ascending: false, nullsFirst: false })
+        .order("id", { ascending: true })
         .limit(partnerConfig.daily_outreach_limit ?? 20);
       if (prospectsError) throw new Error("Lecture des prospects indisponible");
 
