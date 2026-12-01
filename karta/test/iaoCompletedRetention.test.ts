@@ -32,6 +32,28 @@ function deferred() {
 beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(START); });
 afterEach(() => { vi.useRealTimers(); });
 
+describe("exact expiry of a completed request", () => {
+  it.each(["get", "cancel", "callback", "resubmit"] as const)(
+    "honours the lease for %s after polling shortly before expiry", async operation => {
+      const prepare = vi.fn(async () => result(OLD));
+      const facade = new IaoFacade({ prepare }, { retentionMs: 1_000 });
+      const input = request(OLD);
+      await facade.submit(input);
+      vi.setSystemTime(START + 999);
+      expect(facade.get("tenant-a", "actor-a", OLD).status).toBe("verified");
+      vi.setSystemTime(START + 1_000);
+      if (operation === "resubmit") {
+        await expect(facade.submit(input)).resolves.toMatchObject({ status: "verified" });
+        expect(prepare).toHaveBeenCalledTimes(2);
+      } else if (operation === "callback") {
+        expect(() => facade.recordKartaResult("tenant-a", "actor-a", OLD, result(OLD))).toThrow(IaoRequestNotFoundError);
+      } else {
+        expect(() => facade[operation]("tenant-a", "actor-a", OLD)).toThrow(IaoRequestNotFoundError);
+      }
+    },
+  );
+});
+
 describe("retention of completed results that became stale", () => {
   it("expires the completed older result while preserving the more recently completed result", async () => {
     const old = deferred(); const newer = deferred();
