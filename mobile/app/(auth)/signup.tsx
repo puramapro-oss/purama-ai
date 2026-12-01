@@ -20,8 +20,8 @@ export default function SignupScreen() {
       setError("Remplis tous les champs");
       return;
     }
-    if (password.length < 6) {
-      setError("Le mot de passe doit faire au moins 6 caracteres");
+    if (password.length < 8) {
+      setError("Le mot de passe doit contenir au moins 8 caractères");
       return;
     }
     setError("");
@@ -93,7 +93,7 @@ export default function SignupScreen() {
           <Input
             testID="signup-password"
             label="Mot de passe"
-            placeholder="Minimum 6 caracteres"
+            placeholder="Minimum 8 caractères"
             value={password}
             onChangeText={setPassword}
             secureTextEntry
