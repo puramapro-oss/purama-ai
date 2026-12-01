@@ -6,17 +6,13 @@ import { Badge } from '@/components/ui/badge';
 import { Scale, ShieldCheck, Clock, Hash, ExternalLink, Loader2 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import type { Database } from '@/integrations/supabase/types';
-import { toast } from 'sonner';
 
 type Reglement = Pick<Database['public']['Tables']['reglements']['Row'],
   'id' | 'version' | 'type' | 'content_hash' | 'opentimestamps_proof' | 'blockchain' | 'published_at' | 'content_url'>;
 
 interface VerifyState {
   loading: boolean;
-  verified?: boolean;
-  pending?: boolean;
-  blockHeight?: number;
-  timestamp?: string;
+  hashMatches?: boolean;
   error?: string;
 }
 
@@ -61,9 +57,10 @@ export default function Reglement() {
     try {
       const { data, error } = await supabase.functions.invoke('reglement-verify', { body: { id } });
       if (error) throw error;
-      setVerifying((v) => ({ ...v, [id]: { loading: false, ...data } }));
+      if (typeof data?.hash_matches !== 'boolean') throw new Error('Résultat de vérification indisponible.');
+      setVerifying((v) => ({ ...v, [id]: { loading: false, hashMatches: data.hash_matches } }));
     } catch (e) {
-      setVerifying((v) => ({ ...v, [id]: { loading: false, verified: false, error: (e as Error).message } }));
+      setVerifying((v) => ({ ...v, [id]: { loading: false, error: (e as Error).message } }));
     }
   };
 
@@ -75,11 +72,10 @@ export default function Reglement() {
           <h1 className="text-3xl sm:text-4xl font-orbitron font-bold">Règlements Purama</h1>
         </div>
         <p className="text-muted-foreground mb-2">
-          Chaque règlement de jeu-concours, prime et bourse Purama est horodaté sur la blockchain Bitcoin.
-          Tu peux vérifier l'authenticité et la date de publication de n'importe quel document.
+          Consulte les règlements des jeux-concours, primes et bourses, ainsi que les conditions générales publiées.
         </p>
         <p className="text-xs text-muted-foreground mb-10">
-          🌱 Participation gratuite et sans obligation d'achat · Remboursement des frais sur demande via{' '}
+          Pour les conditions de participation et de remboursement des frais, consulte le règlement de l’opération. Besoin d’aide ?{' '}
           <a href="/aide" className="underline text-accent-cyan">/aide</a>
         </p>
 
@@ -97,8 +93,7 @@ export default function Reglement() {
         ) : reglements.length === 0 ? (
           <Card>
             <CardContent className="p-10 text-center text-muted-foreground">
-              Aucun règlement publié pour le moment. Les premiers règlements seront ancrés
-              sur Bitcoin lors du lancement officiel des jeux-concours et primes.
+              Aucun règlement publié pour le moment.
             </CardContent>
           </Card>
         ) : (
@@ -138,18 +133,20 @@ export default function Reglement() {
                         disabled={v?.loading || !r.opentimestamps_proof}
                       >
                         {v?.loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4 mr-1" />}
-                        {r.opentimestamps_proof ? 'Vérifier sur Bitcoin' : 'Preuve en attente'}
+                        {r.opentimestamps_proof ? 'Vérifier l’empreinte' : 'Preuve en attente'}
                       </Button>
-                      {v && !v.loading && v.verified && (
-                        <span className="text-emerald-400 text-sm inline-flex items-center gap-1">
-                          ✅ Ancré dans le bloc #{v.blockHeight} · {v.timestamp ? new Date(v.timestamp).toLocaleString('fr-FR') : ''}
+                      {v?.hashMatches === true && (
+                        <span role="status" className="text-emerald-400 text-sm">
+                          Empreinte conforme au texte enregistré. Horodatage Bitcoin non confirmé.
                         </span>
                       )}
-                      {v && !v.loading && !v.verified && v.pending && (
-                        <span className="text-amber-400 text-sm">⏳ Preuve pas encore confirmée (attendre ~2-6h)</span>
+                      {v?.hashMatches === false && (
+                        <span role="alert" className="text-red-400 text-sm">
+                          Empreinte différente de celle du texte enregistré.
+                        </span>
                       )}
-                      {v && !v.loading && !v.verified && v.error && (
-                        <span className="text-red-400 text-sm">❌ {v.error}</span>
+                      {v?.error && (
+                        <span role="alert" className="text-red-400 text-sm">{v.error}</span>
                       )}
                     </div>
                   </CardContent>
@@ -160,16 +157,13 @@ export default function Reglement() {
         )}
 
         <div className="mt-12 p-6 rounded-lg border border-accent-purple/20 bg-accent-purple/5">
-          <h2 className="font-orbitron font-bold mb-2">Comment ça marche ?</h2>
-          <ol className="list-decimal pl-5 text-sm text-muted-foreground space-y-1">
-            <li>Chaque règlement est un texte intégral signé par Purama.</li>
-            <li>Son empreinte SHA-256 est calculée et transmise au réseau OpenTimestamps.</li>
-            <li>OpenTimestamps ancre l'empreinte dans la blockchain Bitcoin (un bloc toutes les ~10 min).</li>
-            <li>N'importe qui peut vérifier l'empreinte et le bloc Bitcoin associé — ici même, sans compte Purama.</li>
-          </ol>
-          <p className="text-xs text-muted-foreground mt-3">
-            Organisateur : SASU PURAMA · 8 rue de la Chapelle, 25560 Frasne · Siège : Tribunal de Besançon ·
-            Franchise TVA art.293B.
+          <h2 className="font-orbitron font-bold mb-2">Avant de participer</h2>
+          <p className="text-sm text-muted-foreground">
+            Vérifie le nom et les coordonnées de l’organisateur dans le règlement de l’opération.
+          </p>
+          <p className="text-sm text-muted-foreground mt-3">
+            La vérification compare l’empreinte SHA-256 du texte enregistré à celle publiée ici.
+            Un horodatage Bitcoin nécessite en plus la vérification de la preuve OpenTimestamps.
           </p>
         </div>
       </div>

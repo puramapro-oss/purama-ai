@@ -132,6 +132,71 @@ test('six supported agents expose a bounded, labelled brief form on mobile', asy
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+test('mobile marketing briefs share only the explicitly selected sources and preserve the instruction', async ({ page }) => {
+  const writes: BriefBody[] = [];
+  const marketingAgent = 'maitre-des-publicites';
+  await prepare(page, { onBrief: async (body, route) => {
+    if (body.action === 'submit-brief') {
+      writes.push(body);
+      return json(route, { ok: true, accepted: true, dispatch: { state: 'queued' },
+        mission: mission(writes.length, { submissionId: body.submissionId!, agentType: body.agentType as BriefMission['agentType'] }) });
+    }
+    return json(route, body.action === 'list-briefs' ? { ok: true, missions: [] } : { ok: true, mission: null });
+  } });
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/dashboard/employees');
+  const formButtons = page.getByRole('button', { name: /^Donner une mission à / });
+  await expect(formButtons).toHaveCount(6);
+  const dialog = page.getByRole('dialog');
+  const sources = dialog.getByRole('group', { name: 'Sources à partager avec IAO pour cette mission', exact: true });
+  const input = dialog.getByLabel('Ta consigne', { exact: true });
+  const submit = dialog.getByRole('button', { name: 'Enregistrer la mission', exact: true });
+  const instruction = 'Comparer les abandons du panier.\nConserver les chiffres agrégés.';
+  const marketingButton = 'Donner une mission à ' + marketingAgent;
+  const labels = await formButtons.evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label')!));
+  expect(labels).toContain(marketingButton);
+  for (const name of labels.filter(label => label !== marketingButton)) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await expect(input).toBeVisible();
+    await expect(sources).toHaveCount(0);
+    if (name === 'Donner une mission à Newsletter fixture') {
+      await input.fill(instruction);
+      await submit.click();
+      await expect.poll(() => writes.length).toBe(1);
+      expect(writes[0]).toMatchObject({ action: 'submit-brief', agentType, brief: instruction });
+    }
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+  }
+  await page.getByRole('button', { name: marketingButton, exact: true }).click();
+  const posthog = sources.getByRole('button', { name: 'Entonnoir PostHog', exact: true });
+  const composio = sources.getByRole('button', { name: 'Applications Composio', exact: true });
+  const notion = sources.getByRole('button', { name: 'Brief Notion', exact: true });
+  for (const source of [notion, posthog, composio]) {
+    await expect(source).toHaveAttribute('aria-pressed', 'false');
+    await source.click();
+    await expect(source).toHaveAttribute('aria-pressed', 'true');
+  }
+  const header = '@posthog @composio @notion';
+  await expect(input).toHaveValue(header + '\n');
+  await expect(submit).toBeDisabled();
+  expect(writes.filter(body => body.agentType === marketingAgent)).toEqual([]);
+  await input.fill(header + '\n' + instruction);
+  for (const source of [composio, notion, posthog]) {
+    await source.click();
+    await expect(source).toHaveAttribute('aria-pressed', 'false');
+  }
+  await expect(input).toHaveValue(instruction);
+  await notion.click();
+  await posthog.click();
+  await expect(input).toHaveValue('@posthog @notion\n' + instruction);
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await submit.click();
+  await expect.poll(() => writes.length).toBe(2);
+  expect(writes[1]).toEqual({ action: 'submit-brief', agentType: marketingAgent,
+    submissionId: expect.any(String), requestId: expect.any(String), brief: '@posthog @notion\n' + instruction });
+});
+
 test('double click sends one immutable request and stores only recovery identifiers', async ({ page }) => {
   const writes: BriefBody[] = [];
   let release!: () => void;
