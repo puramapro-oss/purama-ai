@@ -1,6 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ read: vi.fn(), notify: vi.fn(), preferences: vi.fn(), list: vi.fn() }));
-vi.mock("../src/db/supabase.js", () => ({ supabase: { from: () => ({ select: () => ({ gte: mocks.read }) }) } }));
+vi.mock("../src/db/supabase.js", async () => {
+  const { createClient } = await import("@supabase/supabase-js");
+  const client = createClient("https://report.invalid", "test-key", {
+    auth: { persistSession: false },
+    global: { fetch: async (input) => {
+      const params = new URL(String(input)).searchParams;
+      const { data, error, serverLimit = 1000 } = await mocks.read(params);
+      if (error) return Response.json(error, { status: 400 });
+      const cursor = params.get("id")?.replace(/^gt\./, "") ?? "";
+      const limit = Math.min(Number(params.get("limit") ?? serverLimit), serverLimit);
+      const rows = data.map((item: object, index: number) => ({
+        id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`, ...item,
+      })).filter((item: { id: string }) => item.id > cursor);
+      return Response.json(rows.slice(0, limit));
+    } },
+  });
+  return { supabase: client };
+});
 vi.mock("../src/engine/notify.js", () => ({ notify: mocks.notify }));
 vi.mock("../src/routines/store.js", () => ({ routineStore: { preferences: mocks.preferences, list: mocks.list } }));
 import { runDailyReport } from "../src/scheduler/dailyReport.js";
@@ -60,5 +77,41 @@ describe("legacy daily digest regression and routine coexistence", () => {
   });
   it("does nothing for an empty activity period", async () => {
     mocks.read.mockResolvedValue({ data: [], error: null }); await runDailyReport(); expect(mocks.notify).not.toHaveBeenCalled();
+  });
+  it("includes owners and totals beyond the database row ceiling in a fixed 24-hour window", async () => {
+    const data = [row(), row({ status: "error" }), row(), row({ user_id: REQUEST })];
+    mocks.read.mockResolvedValue({ data, error: null, serverLimit: 2 });
+    await runDailyReport();
+    expect(mocks.notify.mock.calls.map(([notice]) => notice.userId)).toEqual([OWNER, REQUEST]);
+    expect(mocks.notify.mock.calls[0][0].body).toContain("3 cycle(s) enregistré(s)");
+    expect(mocks.notify.mock.calls[0][0].body).toContain("2 réussi(s) hors simulation, 1 en erreur");
+    const queries = mocks.read.mock.calls.map(([params]) => params as URLSearchParams);
+    expect(queries).toHaveLength(3);
+    expect(queries.map(params => params.get("id"))).toEqual([null,
+      "gt.00000000-0000-4000-8000-000000000002", "gt.00000000-0000-4000-8000-000000000004"]);
+    const bounds = queries[0].getAll("started_at");
+    expect(bounds).toHaveLength(2);
+    expect(Date.parse(bounds[1].replace(/^lt\./, "")) - Date.parse(bounds[0].replace(/^gte\./, "")))
+      .toBe(24 * 60 * 60 * 1000);
+    for (const query of queries) {
+      expect(query.get("order")).toBe("id.asc");
+      expect(query.getAll("started_at")).toEqual(bounds);
+    }
+  });
+  it("sends no incomplete digests if a later page fails", async () => {
+    mocks.read.mockResolvedValueOnce({ data: [row()], error: null })
+      .mockResolvedValue({ data: null, error: { message: "private-error" } });
+    await expect(runDailyReport()).rejects.toThrow("données indisponibles");
+    expect(mocks.notify).not.toHaveBeenCalled();
+  });
+  it("stops reading before the next page on shutdown", async () => {
+    let active = true;
+    mocks.read.mockImplementation(async () => {
+      active = false;
+      return { data: [row()], error: null };
+    });
+    await runDailyReport(() => active);
+    expect(mocks.read).toHaveBeenCalledOnce();
+    expect(mocks.notify).not.toHaveBeenCalled();
   });
 });
