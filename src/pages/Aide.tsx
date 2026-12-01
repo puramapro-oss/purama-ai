@@ -6,7 +6,6 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { useFaqArticles } from '@/hooks/useFaq';
-import { Link } from 'react-router-dom';
 
 const fadeUp = {
   hidden: { opacity: 0, y: 20 },
@@ -23,20 +22,20 @@ const categoryLabels: Record<string, { label: string; color: string }> = {
 };
 
 export default function Aide() {
-  const { data: articles = [] } = useFaqArticles();
+  const { data: articles, isPending, isError, refetch } = useFaqArticles();
   const [search, setSearch] = useState('');
   const [openId, setOpenId] = useState<string | null>(null);
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
 
-  const categories = useMemo(() => [...new Set(articles.map((a) => a.category))], [articles]);
+  const categories = useMemo(() => [...new Set(articles?.map((a) => a.category))], [articles]);
 
   const filtered = useMemo(() => {
-    let result = articles;
+    let result = articles ?? [];
     if (activeCategory) {
       result = result.filter((a) => a.category === activeCategory);
     }
     if (search.trim()) {
-      const q = search.toLowerCase();
+      const q = search.trim().toLowerCase();
       result = result.filter(
         (a) =>
           a.question.toLowerCase().includes(q) ||
@@ -100,7 +99,14 @@ export default function Aide() {
       <motion.div variants={fadeUp} initial="hidden" animate="visible" custom={3}>
         <Card className="bg-card/50 backdrop-blur border-border">
           <CardContent className="pt-4">
-            {filtered.length === 0 ? (
+            {isPending ? (
+              <p role="status" className="py-8 text-center">Chargement des articles…</p>
+            ) : isError && !articles ? (
+              <div role="alert" className="space-y-3 py-8 text-center">
+                <p>Impossible de charger les articles d’aide.</p>
+                <Button variant="outline" onClick={() => void refetch()}>Réessayer</Button>
+              </div>
+            ) : filtered.length === 0 ? (
               <div className="text-center py-8">
                 <BookOpen className="w-10 h-10 text-muted-foreground/40 mx-auto mb-3" />
                 <p className="text-muted-foreground">Aucun résultat trouvé</p>
