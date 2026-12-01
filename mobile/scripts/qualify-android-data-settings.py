@@ -308,7 +308,7 @@ class Qualification:
         return state
 
     def focus(self, name: str, deadline: float | None = None) -> None:
-        text = self.run(name, shell("dumpsys", "window", "windows"), deadline=deadline)
+        text = self.run(name, shell("dumpsys", "window", "displays"), deadline=deadline)
         matches = re.findall(r"^[ \t]*mCurrentFocus=Window\{[^}\r\n]*[ \t]"
                              r"(com\.android\.settings/[A-Za-z0-9_.$]+)\}[ \t]*\r?$", text, re.M)
         require(len(re.findall(r"^[ \t]*mCurrentFocus=", text, re.M)) == 1 and len(matches) == 1

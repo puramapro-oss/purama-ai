@@ -68,6 +68,8 @@ elif args[:4]==['shell','cmd','package','resolve-activity']:
 elif args[:3]==['shell','am','start']:
  print('Starting: synthetic intent\\nStatus: '+plan.get('launchStatus','ok')+'\\nActivity: '+plan['component'])
 elif args==['shell','dumpsys','window','windows']:
+ print('WINDOW MANAGER WINDOWS (dumpsys window windows)\\n  mTopFocusedDisplayId=0')
+elif args==['shell','dumpsys','window','displays']:
  focused=plan.get('focus',plan['component'])
  if plan.get('overlayAfterClick') and state['clicks']:focused='com.android.permissioncontroller/.UnexpectedDialog'
  print('  mCurrentFocus=Window{abc u0 '+focused+'}')
