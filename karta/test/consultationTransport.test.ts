@@ -392,3 +392,31 @@ describe("private consultation HTTP and Edge route", () => {
     expect((await e.handle(browser({ action: "status", operationId }))).status).toBe(503); expect(h.decide).not.toHaveBeenCalled();
   });
 });
+
+describe("design-source transport", () => {
+  it("preserves the opt-in and typed source across Edge and KARTA and denies selection without a page", async () => {
+    const e = edge();
+    const withoutPage = await e.handle(browser(input({ research: { queries: [], urls: [], branding: true } })));
+    expect(withoutPage.status).toBe(400);
+    const url = "https://example.com/design";
+    const out = { operationId, status: "complete" as const, cancelRequested: false,
+      result: { status: "complete" as const, reason: "completed" as const, plan, answer: "Observations", citedSourceIds: ["S1"],
+        disagreements: [], uncertainties: [], verificationStatus: "unverified" as const,
+        sources: [{ id: "S1", provider: "firecrawl", retrievedAt: "2026-12-01T08:00:00Z", url, title: "Charte observée",
+          text: "Polices observées : DM Sans", contentKind: "page_branding" as const, verificationStatus: "unverified" as const, truncated: false }] } };
+    vi.mocked(h.host.consult).mockResolvedValue(out);
+    const response = await e.handle(browser(input({ research: { queries: [], urls: [url], branding: true } })));
+    expect(response.status).toBe(200);
+    expect((await response.json() as OperationResponse).operation.result?.sources).toEqual(out.result.sources);
+    expect(h.host.consult).toHaveBeenCalledWith(owner, expect.objectContaining({ research: { queries: [], urls: [url], branding: true } }), expect.any(AbortSignal));
+  });
+
+  it("keeps the existing catalogue shape for older clients", async () => {
+    vi.mocked(h.host.catalog).mockResolvedValue({ ...modelCatalog, research: { ...modelCatalog.research, branding: true } });
+    const e = edge();
+    const legacy = await e.handle(browser({ action: "catalog" }));
+    expect((await legacy.json() as { catalog: ConsultationCatalog }).catalog.research).toEqual(modelCatalog.research);
+    const modern = browser({ action: "catalog" }); modern.headers.set("Accept", "application/json; profile=iao-page-branding");
+    expect((await (await e.handle(modern)).json() as { catalog: ConsultationCatalog }).catalog.research.branding).toBe(true);
+  });
+});

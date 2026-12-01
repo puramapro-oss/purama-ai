@@ -42,6 +42,9 @@ const { runAgentCycle } = await import("../src/engine/loop.js");
 const { maitreDesPublicites } = await import("../src/agents/actionAgents.js");
 const { buildSocialBriefContext } = await import("../src/agents/social-status-context.js");
 const { generatePdfTool } = await import("../src/tools/pdf.js");
+const { posthogFunnelTool } = await import("../src/tools/posthog-funnel.js");
+const composio = await import("../src/tools/composio-connections.js");
+const { composioListConnectionsTool } = composio;
 const { createRealClaudeClient } = await import("../src/claude/real.js");
 
 const USER = "11111111-1111-4111-8111-111111111111";
@@ -153,6 +156,80 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe("social metadata reaches the single decision before an action", () => {
+  it("shares an explicitly requested cached funnel with the model even if the separate inventory is unavailable", async () => {
+    const submissionId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    const brief = "@posthog @composio @posthog\nRepère les étapes à examiner.";
+    h.claim.mockResolvedValue({ brief, briefId: submissionId });
+    const funnel = { status: "read" as const, cachedAt: "2026-12-01T10:00:00Z", windowDays: 7 as const,
+      steps: [{ position: 1, label: "Étape 1", count: 42 }, { position: 2, label: "Étape 2", count: 9 }] };
+    const read = vi.spyOn(posthogFunnelTool, "execute").mockResolvedValue(funnel);
+    const inventory = vi.spyOn(composioListConnectionsTool, "execute").mockRejectedValue(new Error(PRIVATE));
+    h.modelFetch.mockImplementation(async () => json({
+      id: "msg_private", type: "message", role: "assistant", model: "social-fixture-main",
+      content: [{ type: "tool_use", id: "to-owner", name: "send_notification",
+        input: { title: "Analyse privée", body: "Le passage de la première à la deuxième étape mérite une vérification." } }],
+      stop_reason: "tool_use", stop_sequence: null, usage: { input_tokens: 40, output_tokens: 12 },
+    }));
+    const result = await runAgentCycle(USER, maitreDesPublicites, {
+      type: "manual", source: "brief-api", payload: { submissionId },
+    }, "pilot-fixture");
+    expect(result.status).toBe("success");
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(inventory).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledWith({}, { userId: USER, agentType: "maitre-des-publicites", mode: "live" });
+    expect(modelRequest().context).toMatchObject({ requestedSources: { posthog: funnel, composio: { status: "unavailable" } } });
+    expect(modelRequest().body.tools.map(tool => tool.name)).toEqual(["send_notification"]);
+    expect(h.notify).toHaveBeenCalledWith(expect.objectContaining({ userId: USER, channels: ["in_app", "email"] }));
+    expect(JSON.stringify(modelRequest().context)).not.toContain(PRIVATE);
+    expect(JSON.stringify([result, h.finish.mock.calls])).not.toContain(funnel.cachedAt);
+    assertPrivateTrace(result);
+  });
+
+  it("denies a provider request for PDF storage outside the private brief's tool list", async () => {
+    const submissionId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    h.claim.mockResolvedValue({ brief: "@composio\nRetourne un inventaire.", briefId: submissionId });
+    vi.spyOn(composioListConnectionsTool, "execute").mockResolvedValue({ simulated: false, toolkits: ["notion"], pagesRead: 1, hasMore: false });
+    // Simulate a model emitting a tool call that it was never offered.
+    h.decide.mockResolvedValue({ summary: "rapport", mock: false, requiresApproval: false,
+      toolCalls: [{ tool: "generate_pdf", params: { title: "privé", paragraphs: ["privé"], fileName: "privé.pdf" } }] });
+    const result = await runAgentCycle(USER, maitreDesPublicites, {
+      type: "manual", source: "brief-api", payload: { submissionId },
+    }, "private-receipt");
+    expect(result.status).toBe("error");
+    expect(generatePdfTool.execute).not.toHaveBeenCalled();
+    expect(h.pending).not.toHaveBeenCalled();
+  });
+
+  it("resolves a joint Notion and application selection once and keeps the verified part", async () => {
+    const combined = vi.spyOn(composio, "readComposioMarketingSources").mockResolvedValue({
+      inventory: { simulated: false, toolkits: ["notion"], pagesRead: 1, hasMore: false },
+      brief: { status: "unavailable" },
+    });
+    const separate = vi.spyOn(composioListConnectionsTool, "execute");
+    const context = await buildSocialBriefContext(USER, { type: "manual", source: "brief-api" }, {
+      pendingBrief: "@notion @composio\nPrépare le résumé.", executionMode: "live",
+    });
+    expect(combined).toHaveBeenCalledTimes(1);
+    expect(separate).not.toHaveBeenCalled();
+    expect(context.requestedSources).toEqual({
+      composio: { simulated: false, toolkits: ["notion"], pagesRead: 1, hasMore: false }, notion: { status: "unavailable" },
+    });
+  });
+
+  it.each([
+    ["brief-api", "live", "Compare les résultats.\n@posthog"],
+    ["brief-api", "live", "@posthog mots inconnus\nCompare les résultats."],
+    ["brief-api", "simulation", "@posthog\nCompare les résultats."],
+    ["scheduler", "live", "@posthog\nCompare les résultats."],
+  ] as const)("reads no optional source for %s / %s / %s", async (source, executionMode, pendingBrief) => {
+    const read = vi.spyOn(posthogFunnelTool, "execute");
+    const inventory = vi.spyOn(composioListConnectionsTool, "execute");
+    const context = await buildSocialBriefContext(USER, { type: "manual", source }, { pendingBrief, executionMode });
+    expect(context).not.toHaveProperty("requestedSources");
+    expect(read).not.toHaveBeenCalled();
+    expect(inventory).not.toHaveBeenCalled();
+  });
+
   it("passes real scoped reader output into the real model SDK and derives an action from it", async () => {
     const result = await run();
     expect(result.status).toBe("success");

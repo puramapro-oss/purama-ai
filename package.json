@@ -11,6 +11,7 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "test": "playwright test",
+    "qualify:playwright-mcp": "node scripts/qualify-playwright-mcp.mjs",
     "test:public": "playwright test --config playwright.config.ts",
     "test:chat": "playwright test --config tests/chat/playwright.config.ts",
     "test:desktop": "playwright test --project=desktop",

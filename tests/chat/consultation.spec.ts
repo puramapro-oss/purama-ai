@@ -333,3 +333,27 @@ test('a large partial answer remains literal, readable and bounded on a narrow v
   await page.screenshot({ path: testInfo.outputPath('consultation-mobile-large.png') });
   expect(await calls(page, 'consult')).toHaveLength(1);
 });
+
+test('member selects page branding and reads the cited visual observations', async ({ page }) => {
+  const catalog = completeCatalog(); catalog.research.branding = true;
+  await openAnalysis(page, 'member', catalog);
+  const region = panel(page);
+  await region.getByText('Recherche publique facultative', { exact: true }).click();
+  const control = region.getByRole('checkbox', { name: 'Relever les couleurs et les polices de ces pages' });
+  await expect(control).toBeDisabled();
+  await region.getByRole('textbox', { name: 'Pages HTTPS' }).fill('https://example.com/design');
+  await expect(control).not.toBeChecked();
+  await control.check();
+  const request = await running(page, 'Quelles polices observe-t-on sur cette page ?');
+  expect(request.research).toEqual({ queries: [], urls: ['https://example.com/design'], branding: true });
+  const operation = operationFixture(request.operationId);
+  Object.assign(operation.result!.sources[0], { provider: 'firecrawl', url: 'https://example.com/design',
+    contentKind: 'page_branding', title: 'Charte visuelle observée', text: 'Polices observées : DM Sans' });
+  await page.evaluate(({ endpoint, operation }) => {
+    window.__chatHarness.pending.find(item => item.key === endpoint)!.respond({ json: { ok: true, operation } });
+  }, { endpoint, operation });
+  await expect(region.getByText('Polices observées : DM Sans')).toBeVisible();
+  await expect(region.getByRole('link', { name: /Charte visuelle observée/ })).toHaveAttribute('href', 'https://example.com/design');
+  await expect(region.getByText('La vérification indépendante des faits reste à faire.')).toBeVisible();
+  expect(await calls(page, 'consult')).toHaveLength(1);
+});

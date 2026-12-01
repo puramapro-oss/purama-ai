@@ -92,6 +92,7 @@ export function ConsultationPanel({ userId, accessToken, technicalDetails = fals
   const [question, setQuestion] = useState('');
   const [queries, setQueries] = useState('');
   const [urls, setUrls] = useState('');
+  const [branding, setBranding] = useState(false);
   const [operationId, setOperationId] = useState<string | null>(() => retainedId(userId));
   const [operation, setOperation] = useState<ConsultationOperation | null>(null);
   const [busy, setBusy] = useState<'consult' | 'status' | 'cancel' | null>(null);
@@ -100,7 +101,7 @@ export function ConsultationPanel({ userId, accessToken, technicalDetails = fals
   useLayoutEffect(() => {
     scope.invalidate();
     setCatalog(null); setCatalogError(null); setModel(''); setReflection('auto'); setSpeed('standard'); setReviewers([]);
-    setCouncil(null); setQuestion(''); setQueries(''); setUrls(''); setOperation(null); setOperationId(retainedId(userId)); setBusy(null); setError(null);
+    setCouncil(null); setQuestion(''); setQueries(''); setUrls(''); setBranding(false); setOperation(null); setOperationId(retainedId(userId)); setBusy(null); setError(null);
     return () => scope.invalidate();
   }, [scope, userId, technicalDetails]);
 
@@ -130,7 +131,8 @@ export function ConsultationPanel({ userId, accessToken, technicalDetails = fals
   const searchQueries = lines(queries);
   const pageUrls = lines(urls);
   const requestFields = { question: question.trim(), preferences,
-    reviewerModels: [...activeReviewers], research: { queries: searchQueries, urls: pageUrls } };
+    reviewerModels: [...activeReviewers], research: { queries: searchQueries, urls: pageUrls,
+      ...(branding && catalog?.research.branding && pageUrls.length ? { branding: true } : {}) } };
   const problems: string[] = [];
   if (catalog?.available) {
     if (!activeCouncil && (!selected || !profile)) problems.push(technicalDetails ? 'Choisissez un modèle et des réglages disponibles.'
@@ -262,8 +264,13 @@ export function ConsultationPanel({ userId, accessToken, technicalDetails = fals
           </label>
           {!catalog?.research.scrape && <p className="text-xs mt-2">Lecture des pages indisponible.</p>}
           <label className="block text-xs mt-2">Pages HTTPS, une par ligne
-            <textarea aria-label="Pages HTTPS" value={urls} onChange={event => setUrls(event.target.value)} rows={2} className={fieldClass} />
+            <textarea aria-label="Pages HTTPS" value={urls} onChange={event => { setUrls(event.target.value); if (!lines(event.target.value).length) setBranding(false); }} rows={2} className={fieldClass} />
           </label>
+          {catalog?.research.branding && <label className="flex items-center gap-2 text-xs mt-2">
+            <input type="checkbox" checked={branding && pageUrls.length > 0} disabled={!pageUrls.length}
+              onChange={event => setBranding(event.target.checked)} />
+            Relever les couleurs et les polices de ces pages
+          </label>}
         </details>
       </fieldset>
       {problems.length > 0 && <ul role="alert" className="text-xs text-destructive space-y-1">{problems.map(problem => <li key={problem}>{problem}</li>)}</ul>}
@@ -278,7 +285,7 @@ export function ConsultationPanel({ userId, accessToken, technicalDetails = fals
         <button type="button" className={buttonClass} disabled={busy !== null} onClick={() => { void recover(); }}>Actualiser l’état</button>
         {(!operation || operation.status === 'running') && <button type="button" className={buttonClass} disabled={busy === 'cancel'} onClick={() => { void cancel(); }}>Arrêter la consultation</button>}
         {operation && operation.status !== 'running' && <button type="button" className={buttonClass} disabled={busy !== null}
-          onClick={() => { remember(null); setOperation(null); setError(null); setQuestion(''); setCouncil(null); }}>Nouvelle consultation</button>}
+          onClick={() => { remember(null); setOperation(null); setError(null); setQuestion(''); setCouncil(null); setBranding(false); }}>Nouvelle consultation</button>}
       </div>
       <p className="text-xs text-muted-foreground">L’actualisation consulte le suivi de la demande. Un appel déjà parti peut avoir consommé des ressources.</p>
     </div>}

@@ -22,7 +22,7 @@ interface ConsultationPolicy {
   version: string;
   expiresAt: string;
   models: ModelPolicy[];
-  research?: { searchMaxCostMicros?: number; scrapeMaxCostMicros?: number };
+  research?: { searchMaxCostMicros?: number; scrapeMaxCostMicros?: number; brandingScrapeMaxCostMicros?: number };
 }
 const failure = (code: string): Error => Object.assign(new Error("Consultation indisponible"), { code });
 const integer = (n: unknown, min: number, max: number): n is number => Number.isSafeInteger(n) && Number(n) >= min && Number(n) <= max;
@@ -45,9 +45,9 @@ function parsePolicy(raw: string | undefined): ConsultationPolicy | null {
     normalizeModelCatalog(models.map(m => ({ model: m.model, maxOutputTokens: m.maxOutputTokens, reasoning: "none" })));
     let research: ConsultationPolicy["research"];
     if (p.research !== undefined) {
-      if (!object(p.research) || Object.keys(p.research).some(k => !["searchMaxCostMicros", "scrapeMaxCostMicros"].includes(k))) return null;
+      if (!object(p.research) || Object.keys(p.research).some(k => !["searchMaxCostMicros", "scrapeMaxCostMicros", "brandingScrapeMaxCostMicros"].includes(k))) return null;
       research = {};
-      for (const key of ["searchMaxCostMicros", "scrapeMaxCostMicros"] as const) {
+      for (const key of ["searchMaxCostMicros", "scrapeMaxCostMicros", "brandingScrapeMaxCostMicros"] as const) {
         const value = p.research[key];
         if (value !== undefined) { if (!integer(value, 1, 1_000_000_000)) return null; research[key] = value; }
       }
@@ -121,6 +121,7 @@ export function createConsultationHost(options: {
   });
   const search = (options.searchConfigured ?? !!process.env.PERPLEXITY_API_KEY) && !!policy?.research?.searchMaxCostMicros;
   const scrape = (options.scrapeConfigured ?? !!process.env.FIRECRAWL_API_KEY) && !!policy?.research?.scrapeMaxCostMicros;
+  const branding = scrape && !!policy?.research?.brandingScrapeMaxCostMicros;
   const active = new Map<string, AbortController>();
   let cache: { until: number; models: ModelExecutionCapability[] } | undefined;
   let loading: { controller: AbortController; waiters: number; promise: Promise<ModelExecutionCapability[]> } | undefined;
@@ -190,7 +191,7 @@ export function createConsultationHost(options: {
       let funded: boolean;
       try { funded = await store.availability(userId, signal); signal.throwIfAborted(); } catch { return empty("service_unavailable"); }
       if (!valid()) return empty("not_configured");
-      return { available: funded, reason: funded ? "ready" : "budget_unavailable", research: { search, scrape },
+      return { available: funded, reason: funded ? "ready" : "budget_unavailable", research: { search, scrape, ...(branding ? { branding: true } : {}) },
         models: found.map(model => {
           const profiles: ConsultationCatalog["models"][number]["profiles"] = [];
           for (const reflection of ["auto", "standard", "deep", "maximum"] as const) {
@@ -220,7 +221,7 @@ export function createConsultationHost(options: {
         for (const model of request.reviewerModels) resolveModelExecutionPlan({ ...request.preferences, model }, catalog);
         if (request.reviewerModels.length > plan.research.maxReviewers || request.research.queries.length > plan.research.maxSearches
           || request.research.urls.length > plan.research.maxPages || (request.research.queries.length && !search)
-          || (request.research.urls.length && !scrape)) throw new Error();
+          || (request.research.urls.length && !scrape) || (request.research.branding && !branding)) throw new Error();
       } catch { throw failure("IAO_INVALID"); }
       const selected = [request.preferences.model, ...request.reviewerModels];
       const estimates: ConsultationEstimates = { policyVersion: policy!.version, calls: [] };
@@ -238,7 +239,7 @@ export function createConsultationHost(options: {
       if (request.research.queries.length) estimates.calls.push({ kind: "search", provider: "perplexity", maxCalls: request.research.queries.length,
         maxInputTokens: 0, maxOutputTokens: 0, maxCostMicros: policy!.research!.searchMaxCostMicros! });
       if (request.research.urls.length) estimates.calls.push({ kind: "scrape", provider: "firecrawl", maxCalls: request.research.urls.length,
-        maxInputTokens: 0, maxOutputTokens: 0, maxCostMicros: policy!.research!.scrapeMaxCostMicros! });
+        maxInputTokens: 0, maxOutputTokens: 0, maxCostMicros: request.research.branding ? policy!.research!.brandingScrapeMaxCostMicros! : policy!.research!.scrapeMaxCostMicros! });
       const client = (options.createClient ?? (c => createRealClaudeClient({ modelCatalog: c, nativeAnthropicAccount: { apiKey } })))(catalog);
       if (client.isMock || typeof client.decide !== "function") throw failure("IAO_UNAVAILABLE");
       let admission;

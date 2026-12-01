@@ -21,7 +21,7 @@ export interface ConnectedResearchSource {
   url: string;
   title: string;
   text: string;
-  contentKind: "search_excerpt" | "page_markdown";
+  contentKind: "search_excerpt" | "page_markdown" | "page_branding";
 }
 
 export interface ConnectedResearchResult {
@@ -97,12 +97,42 @@ function apiKey(value: unknown): string | undefined {
   return value;
 }
 
-function requestOptions(value: unknown, withLimit: boolean): { signal?: AbortSignal; limit: number } {
-  if (!plain(value) || !onlyKeys(value, withLimit ? ["signal", "limit"] : ["signal"])) throw new Error();
+/** Accept only display values. Logos, asset URLs, inline SVG and CSS never enter model context. */
+function brandingText(value: unknown): string {
+  if (!plain(value)) throw new Error();
+  const colors: string[] = [];
+  const labels = { primary: "Principale", secondary: "Secondaire", accent: "Accent", background: "Fond",
+    textPrimary: "Texte", textSecondary: "Texte secondaire", link: "Lien" };
+  if (plain(value.colors)) {
+    for (const [key, label] of Object.entries(labels)) {
+      const color = value.colors[key];
+      if (typeof color === "string" && /^#(?:[a-f0-9]{3,4}|[a-f0-9]{6}|[a-f0-9]{8})$(?![\s\S])/i.test(color)) {
+        colors.push(label + " " + color.toUpperCase());
+      }
+    }
+  }
+  const fonts = new Set<string>();
+  const addFont = (family: unknown) => {
+    if (fonts.size < 8 && typeof family === "string" && family.length <= 80
+      && /^[\p{L}\p{N}][\p{L}\p{N} _.'-]*$(?![\s\S])/u.test(family)) fonts.add(family);
+  };
+  if (Array.isArray(value.fonts)) {
+    for (const font of value.fonts.slice(0, 32)) if (plain(font)) addFont(font.family);
+  }
+  if (plain(value.typography) && plain(value.typography.fontFamilies)) {
+    for (const role of ["primary", "heading", "body", "code"]) addFont(value.typography.fontFamilies[role]);
+  }
+  return [colors.length ? "Couleurs observées : " + colors.join(", ") : "Aucune couleur exploitable renvoyée.",
+    fonts.size ? "Polices observées : " + [...fonts].join(", ") : "Aucune famille de police exploitable renvoyée."].join("\n");
+}
+
+function requestOptions(value: unknown, withLimit: boolean): { signal?: AbortSignal; limit: number; branding: boolean } {
+  if (!plain(value) || !onlyKeys(value, withLimit ? ["signal", "limit"] : ["signal", "branding"])) throw new Error();
   if (value.signal !== undefined && !(value.signal instanceof AbortSignal)) throw new Error();
   const limit = value.limit === undefined ? 5 : value.limit;
   if (!Number.isSafeInteger(limit) || Number(limit) < 1 || Number(limit) > MAX_RESULTS) throw new Error();
-  return { signal: value.signal as AbortSignal | undefined, limit: Number(limit) };
+  if (value.branding !== undefined && typeof value.branding !== "boolean") throw new Error();
+  return { signal: value.signal as AbortSignal | undefined, limit: Number(limit), branding: value.branding === true };
 }
 
 function cancelBody(response: Response): void {
@@ -238,13 +268,13 @@ export function createConnectedResearchClient(options: ConnectedResearchOptions)
       });
     },
 
-    async scrape(url: string, request: { signal?: AbortSignal } = {}): Promise<ConnectedResearchResult> {
-      let input: { signal?: AbortSignal; limit: number };
+    async scrape(url: string, request: { signal?: AbortSignal; branding?: boolean } = {}): Promise<ConnectedResearchResult> {
+      let input: ReturnType<typeof requestOptions>;
       let target: string;
       try { target = publicUrl(url); input = requestOptions(request, false); }
       catch { throw new ConnectedResearchError("input_invalid", false); }
       return invoke("firecrawl", {
-        url: target, formats: ["markdown"], onlyMainContent: true, timeout: timeoutMs,
+        url: target, formats: input.branding ? ["markdown", "branding"] : ["markdown"], onlyMainContent: true, timeout: timeoutMs,
         maxAge: 0, storeInCache: false, parsers: [], proxy: "basic", skipTlsVerification: false,
       }, input.signal, raw => {
         if (!plain(raw) || raw.success !== true || !plain(raw.data) || !text(raw.data.markdown, MAX_SOURCE_TEXT)
@@ -259,10 +289,13 @@ export function createConnectedResearchClient(options: ConnectedResearchOptions)
         // does not prove no remote redirect occurred when metadata omits it.
         if (metadata.url !== undefined && publicUrl(metadata.url) !== target) throw new Error();
         if (metadata.title !== undefined && !text(metadata.title, 4_096, true)) throw new Error();
-        return receipt("firecrawl", metadata.scrapeId, [{
+        const sources: Array<Omit<ConnectedResearchSource, "sourceId">> = [{
           url: target, title: typeof metadata.title === "string" ? metadata.title : target,
           text: raw.data.markdown, contentKind: "page_markdown",
-        }]);
+        }];
+        if (input.branding) sources.push({ url: target, title: "Charte visuelle observée",
+          text: brandingText(raw.data.branding), contentKind: "page_branding" });
+        return receipt("firecrawl", metadata.scrapeId, sources);
       });
     },
   };

@@ -382,3 +382,25 @@ describe('ConsultationPanel — actual controls and lifecycle', () => {
     expect(api.consult).not.toHaveBeenCalled();
   });
 });
+
+it('demande une charte uniquement sur choix explicite pour les pages saisies', async () => {
+  const catalog = catalogFixture();
+  catalog.research.branding = true;
+  api.catalog.mockResolvedValue(catalog);
+  await render();
+  const option = [...host.querySelectorAll('label')].find(label => label.textContent?.includes('Relever les couleurs'))
+    ?.querySelector('input');
+  expect(option).toBeDefined();
+  expect(option!.checked).toBe(false);
+  expect(option!.disabled).toBe(true);
+  await fill('Question de consultation', 'Quelles polices sont visibles ?');
+  await fill('Pages HTTPS', 'https://example.com/page');
+  await act(async () => { option!.click(); });
+  await fill('Pages HTTPS', '');
+  expect(option!.checked).toBe(false);
+  await fill('Pages HTTPS', 'https://example.com/autre');
+  expect(option!.checked).toBe(false);
+  await act(async () => { option!.click(); });
+  await click('Lancer la consultation');
+  expect(api.consult.mock.calls[0][0].research).toEqual({ urls: ['https://example.com/autre'], queries: [], branding: true });
+});

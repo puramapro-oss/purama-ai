@@ -67,7 +67,7 @@ function catalog(value: unknown): ConsultationCatalog {
   if (!record(value) || !keys(value, ['available', 'reason', 'models', 'research'])
     || typeof value.available !== 'boolean' || typeof value.reason !== 'string' || !reasons.includes(value.reason)
     || !Array.isArray(value.models) || value.models.length > 32 || !record(value.research)
-    || !keys(value.research, ['search', 'scrape']) || typeof value.research.search !== 'boolean' || typeof value.research.scrape !== 'boolean') return invalid();
+    || !keys(value.research, ['search', 'scrape', 'branding']) || (value.research.branding !== undefined && typeof value.research.branding !== 'boolean') || typeof value.research.search !== 'boolean' || typeof value.research.scrape !== 'boolean') return invalid();
   const models = value.models.map(row => {
     if (!record(row) || !keys(row, ['model', 'provider', 'reflections', 'speeds', 'maxOutputTokens', 'profiles'])
       || !modelId(row.model) || !id(row.provider) || !values(row.reflections, reflections) || row.reflections.length === 0
@@ -87,7 +87,7 @@ function catalog(value: unknown): ConsultationCatalog {
   if (new Set(models.map(model => model.model)).size !== models.length
     || (value.available && (value.reason !== 'ready' || !models.length)) || (!value.available && value.reason === 'ready')) return invalid();
   return { available: value.available, reason: value.reason as ConsultationCatalog['reason'], models,
-    research: { search: value.research.search, scrape: value.research.scrape } };
+    research: { search: value.research.search, scrape: value.research.scrape, ...(value.research.branding === true ? { branding: true } : {}) } };
 }
 
 /** Only navigable HTTPS links; never render a provider URL as HTML. */
@@ -116,11 +116,11 @@ function result(value: unknown): ConsultationPublicResult | null {
     if (!record(source) || !keys(source, ['id', 'provider', 'retrievedAt', 'url', 'title', 'text', 'contentKind', 'verificationStatus', 'truncated'])
       || !id(source.id) || !id(source.provider) || !text(source.retrievedAt, 40) || !Number.isFinite(Date.parse(source.retrievedAt))
       || !consultationSourceUrl(source.url) || !text(source.title, 512) || !text(source.text, 2000)
-      || typeof source.contentKind !== 'string' || !['search_excerpt', 'page_markdown'].includes(source.contentKind)
+      || typeof source.contentKind !== 'string' || !['search_excerpt', 'page_markdown', 'page_branding'].includes(source.contentKind)
       || source.verificationStatus !== 'unverified' || typeof source.truncated !== 'boolean') return invalid();
     total += source.text.length;
     return { id: source.id, provider: source.provider, retrievedAt: source.retrievedAt, url: source.url as string,
-      title: source.title, text: source.text, contentKind: source.contentKind as 'search_excerpt' | 'page_markdown',
+      title: source.title, text: source.text, contentKind: source.contentKind as 'search_excerpt' | 'page_markdown' | 'page_branding',
       verificationStatus: 'unverified' as const, truncated: source.truncated };
   });
   const citedSourceIds = value.citedSourceIds as string[];
@@ -150,11 +150,11 @@ function input(value: ConsultationInput): ConsultationInput {
   const reviewerModels = value.reviewerModels ?? [];
   const research = value.research ?? { queries: [], urls: [] };
   if (!Array.isArray(reviewerModels) || reviewerModels.length > 3 || reviewerModels.some(model => !modelId(model) || model === value.preferences.model)
-    || new Set(reviewerModels).size !== reviewerModels.length || !record(research) || !keys(research, ['queries', 'urls'])
+    || new Set(reviewerModels).size !== reviewerModels.length || !record(research) || !keys(research, ['queries', 'urls', 'branding']) || (research.branding !== undefined && typeof research.branding !== 'boolean')
     || !Array.isArray(research.queries) || research.queries.length > 3 || research.queries.some(query => !text(query, 2000) || !query.trim())
-    || !Array.isArray(research.urls) || research.urls.length > 6 || research.urls.some(url => !consultationSourceUrl(url))) return invalid();
+    || !Array.isArray(research.urls) || (research.branding && !research.urls.length) || research.urls.length > 6 || research.urls.some(url => !consultationSourceUrl(url))) return invalid();
   return { operationId: value.operationId.toLowerCase(), question: value.question, preferences: { ...value.preferences },
-    reviewerModels: [...reviewerModels], research: { queries: [...research.queries], urls: [...research.urls] } };
+    reviewerModels: [...reviewerModels], research: { queries: [...research.queries], urls: [...research.urls], ...(research.branding ? { branding: true } : {}) } };
 }
 
 export interface ConsultationClient {
@@ -214,7 +214,7 @@ export function createConsultationClient(accessToken: string): ConsultationClien
       response = await fetch(endpoint, {
         method: 'POST', body: encoded, signal, credentials: 'omit', redirect: 'error', cache: 'no-store',
         headers: { 'Content-Type': 'application/json', apikey: publicKey,
-          Authorization: `Bearer ${accessToken}` },
+          Authorization: `Bearer ${accessToken}`, ...(body.action === 'catalog' ? { Accept: 'application/json; profile=iao-page-branding' } : {}) },
       });
     } catch { signal?.throwIfAborted(); throw new ConsultationClientError('unavailable'); }
     if (signal?.aborted) { try { void response.body?.cancel().catch(() => {}); } catch { /* Best effort. */ } signal.throwIfAborted(); }

@@ -113,6 +113,17 @@ export async function runAgentCycle(
       })
       : await definition.buildContext(userId, trigger);
     const context = { ...baseContext };
+    // The authenticated marketing form authorizes sharing the selected private
+    // sources with the model and returning the answer to its owner. Do not
+    // offer external search or public document storage to this decision. The
+    // execution gate below also checks this same per-run list on every call.
+    if (definition.type === "maitre-des-publicites" && Object.hasOwn(context, "requestedSources")) {
+      definition = {
+        ...definition,
+        tools: definition.tools.filter(tool => tool.name === "send_notification"),
+        systemPrompt: definition.systemPrompt + "\nPour cette mission à sources privées, retourne ta synthèse uniquement au propriétaire via send_notification.",
+      };
+    }
     // Business data may not impersonate the server's execution facts.
     delete context.kartaTrigger;
     delete context.approvalResume;

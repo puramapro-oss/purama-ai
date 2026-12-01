@@ -16,7 +16,7 @@ export interface ConsultationRequest {
   /** Exact opt-in list; no additional provider is selected silently. */
   reviewerModels?: string[];
   /** Explicit public queries and URLs, not the private conversation. */
-  research?: { queries: string[]; urls: string[] };
+  research?: { queries: string[]; urls: string[]; branding?: boolean };
 }
 export interface ConsultationCall {
   operationId: string;
@@ -42,7 +42,7 @@ export interface ConsultationDependencies {
   catalog: ModelExecutionCapability[];
   research?: {
     search(query: string, options: { signal?: AbortSignal; limit?: number }): Promise<ConnectedResearchResult>;
-    scrape(url: string, options: { signal?: AbortSignal }): Promise<ConnectedResearchResult>;
+    scrape(url: string, options: { signal?: AbortSignal; branding?: boolean }): Promise<ConnectedResearchResult>;
   };
   /** Bind to the existing durable host ledger: claim once; reserve the complete
    * cost/disclosure allowance before EVERY call; reconcile success or uncertainty.
@@ -141,14 +141,15 @@ function requestSnapshot(input: ConsultationRequest): Required<ConsultationReque
     || new Set(reviewerModels).size !== reviewerModels.length) return invalid();
   const research = value.research === undefined ? { queries: [], urls: [] } : value.research;
   if (!research || typeof research !== "object" || Array.isArray(research)
-    || Object.keys(research).some(key => !["queries", "urls"].includes(key))
+    || Object.keys(research).some(key => !["queries", "urls", "branding"].includes(key))
     || !Array.isArray(research.queries) || !Array.isArray(research.urls)
+    || (research.branding !== undefined && typeof research.branding !== "boolean") || (research.branding && !research.urls.length)
     || research.queries.length > 3 || research.urls.length > 6
     || research.queries.some(query => typeof query !== "string" || !query.trim() || query.length > 4000)
     || research.urls.some(url => typeof url !== "string" || url.length > 8192)) return invalid();
   // Exact duplicates should never turn into duplicate paid requests.
   return { ...value, preferences, reviewerModels, research: {
-    queries: [...new Set(research.queries)], urls: [...new Set(research.urls)],
+    queries: [...new Set(research.queries)], urls: [...new Set(research.urls)], ...(research.branding ? { branding: true } : {}),
   } };
 }
 
@@ -250,7 +251,8 @@ export async function runModelConsultation(
             || typeof source.sourceId !== "string" || source.sourceId.length > 200
             || typeof source.title !== "string" || source.title.length > 4096
             || typeof source.text !== "string" || source.text.length > 200_000
-            || !["search_excerpt", "page_markdown"].includes(source.contentKind)) return invalid();
+            || !["search_excerpt", "page_markdown", "page_branding"].includes(source.contentKind)
+            || (source.contentKind === "page_branding" && (!request.research.branding || provider !== "firecrawl"))) return invalid();
           const url = new URL(source.url);
           if (url.protocol !== "https:" || url.username || url.password || url.hostname.length > 253 || url.href.length > 8192) return invalid();
           return { sourceId: source.sourceId, url: url.href, title: source.title, text: source.text,
@@ -269,8 +271,9 @@ export async function runModelConsultation(
         });
       }
       for (const url of request.research.urls) {
-        await call("scrape", "firecrawl", { url }, async s => {
-          const retrieved = await deps.research!.scrape(url, { signal: s });
+        const format = request.research.branding ? { branding: true } : {};
+        await call("scrape", "firecrawl", { url, ...format }, async s => {
+          const retrieved = await deps.research!.scrape(url, { signal: s, ...format });
           s.throwIfAborted();
           collect(retrieved, "firecrawl");
         });

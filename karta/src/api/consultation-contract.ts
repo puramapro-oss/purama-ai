@@ -6,7 +6,7 @@ export interface ConsultationInput {
   question: string;
   preferences: { model: string; reflection?: ConsultationReflection; speed?: ConsultationSpeed };
   reviewerModels?: string[];
-  research?: { queries: string[]; urls: string[] };
+  research?: { queries: string[]; urls: string[]; branding?: boolean };
 }
 export interface ConsultationCatalog {
   available: boolean;
@@ -19,7 +19,7 @@ export interface ConsultationCatalog {
     maxOutputTokens: number;
     profiles: Array<{ reflection: ConsultationReflection; speed: ConsultationSpeed; research: ConsultationPublicPlan["research"] }>;
   }>;
-  research: { search: boolean; scrape: boolean };
+  research: { search: boolean; scrape: boolean; branding?: boolean };
 }
 export interface ConsultationPublicPlan {
   model: string;
@@ -44,7 +44,7 @@ export interface ConsultationPublicResult {
     url: string;
     title: string;
     text: string;
-    contentKind: "search_excerpt" | "page_markdown";
+    contentKind: "search_excerpt" | "page_markdown" | "page_branding";
     verificationStatus: "unverified";
     truncated: boolean;
   }>;

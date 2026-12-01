@@ -235,3 +235,20 @@ describe("provider output, failures and resource bounds", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("explicit Firecrawl design formats", () => {
+  it("ignores unsolicited branding and does not interpret a malformed requested profile as successful", async () => {
+    const result = { ...SCRAPE, data: { ...SCRAPE.data, branding: null } };
+    expect((await client(fakeResponse(result)).scrape(TARGET)).sources).toHaveLength(1);
+    await failure(client(fakeResponse(result)).scrape(TARGET, { branding: true }), "unavailable", true);
+  });
+
+  it("retains documented typography families and treats missing design values as unknown", async () => {
+    const data = { ...SCRAPE.data, branding: { typography: { fontFamilies: { heading: "Élan", body: "DM Sans" } },
+      colors: { primary: "#abc\n" } } };
+    const result = await client(fakeResponse({ success: true, data })).scrape(TARGET, { branding: true });
+    expect(result.sources[1].text).toBe("Aucune couleur exploitable renvoyée.\nPolices observées : Élan, DM Sans");
+    expect(result.sources[1].url).toBe(result.sources[0].url);
+    expect(result.sources[1].sourceId).not.toBe(result.sources[0].sourceId);
+  });
+});
