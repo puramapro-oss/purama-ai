@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { createConnectedResearchClient } from "../src/knowledge/connected-research.js";
 import { createConsultationHost } from "../src/claude/consultation-host.js";
 import type { ConsultationOperation } from "../src/claude/consultation-store.js";
 import type { ConsultationInput } from "../src/api/consultation-contract.js";
@@ -492,5 +493,46 @@ describe("real consultation host composition", () => {
     expect(recovered.citedSourceIds).toEqual(["S2"]);
     expect(recovered.verificationStatus).toBe("unverified");
     expect(f.decide).toHaveBeenCalledOnce();
+  });
+});
+
+describe("qualified design sources", () => {
+  const url = "https://example.com/article";
+  const request = { ...input, research: { queries: [], urls: [url, url], branding: true } };
+  it("requires a separate qualified mixed-format price before reserving any operation", async () => {
+    const f = fixture();
+    const host = createConsultationHost({ ...f.options, scrapeConfigured: true,
+      policyJson: JSON.stringify({ ...policy, research: { scrapeMaxCostMicros: 7 } }) });
+    expect((await host.catalog(user, new AbortController().signal)).research).toEqual({ scrape: true, search: false });
+    await expect(host.consult(user, request, new AbortController().signal)).rejects.toMatchObject({ code: "IAO_INVALID" });
+    expect(f.store.begin).not.toHaveBeenCalled();
+  });
+
+  it("reserves the mixed-format ceiling once and passes only bounded observations to the model and user", async () => {
+    const f = fixture();
+    const transport = vi.fn<typeof fetch>(async () => Response.json({ success: true, data: {
+      markdown: "Texte de la page",
+      metadata: { sourceURL: url, statusCode: 200 },
+      branding: { colors: { primary: "#44abce", link: "url(ignored)" },
+        fonts: [{ family: "DM Sans" }, { family: "DM Sans" }, { family: "<script>ignored</script>" }],
+        images: { logo: "data:image/svg+xml,PRIVATE_ASSET" } },
+    } }));
+    const host = createConsultationHost({ ...f.options, scrapeConfigured: true,
+      policyJson: JSON.stringify({ ...policy, research: { scrapeMaxCostMicros: 7, brandingScrapeMaxCostMicros: 31 } }),
+      research: createConnectedResearchClient({ firecrawlApiKey: "fixture", fetch: transport }) });
+    const signal = new AbortController().signal;
+    expect((await host.catalog(user, signal)).research.branding).toBe(true);
+    const out = await host.consult(user, request, signal);
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(transport.mock.calls[0][1]?.body)).formats).toEqual(["markdown", "branding"]);
+    expect(f.store.begin).toHaveBeenCalledWith(user, expect.anything(), expect.anything(),
+      expect.objectContaining({ calls: expect.arrayContaining([expect.objectContaining({
+        kind: "scrape", provider: "firecrawl", maxCalls: 1, maxCostMicros: 31 })]) }), signal);
+    expect(out.result?.sources.map(s => s.contentKind)).toEqual(["page_markdown", "page_branding"]);
+    expect(out.result?.sources[1]).toMatchObject({ url, provider: "firecrawl", verificationStatus: "unverified",
+      text: "Couleurs observées : Principale #44ABCE\nPolices observées : DM Sans" });
+    expect(f.decide.mock.calls[0][0].context.sources).toEqual(expect.arrayContaining([expect.objectContaining({
+      contentKind: "page_branding", verificationStatus: "unverified", text: out.result?.sources[1].text })]));
+    expect(JSON.stringify([out, f.decide.mock.calls[0][0].context])).not.toMatch(/PRIVATE_ASSET|ignored/);
   });
 });

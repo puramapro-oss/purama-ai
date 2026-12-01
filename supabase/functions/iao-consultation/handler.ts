@@ -57,8 +57,11 @@ function action(value: unknown): Record<string, unknown> & { action: string; ope
     result.reviewerModels = reviewers;
   }
   if (input.research !== undefined) {
-    const research = row(input.research); exact(research, ["queries", "urls"]);
-    result.research = { queries: list(research.queries, 3, value => text(value, 2000)), urls: list(research.urls, 6, httpsUrl) };
+    const research = row(input.research); exact(research, ["queries", "urls", "branding"]);
+    const urls = list(research.urls, 6, httpsUrl);
+    if (research.branding === true && !urls.length) throw new Invalid();
+    result.research = { queries: list(research.queries, 3, value => text(value, 2000)), urls,
+      ...(research.branding === undefined ? {} : { branding: bool(research.branding) }) };
   }
   return result;
 }
@@ -66,7 +69,7 @@ function limits(value: unknown) {
   const input = row(value); return { maxSearches: integer(input.maxSearches, 0, 3), maxPages: integer(input.maxPages, 0, 6),
     maxReviewers: integer(input.maxReviewers, 0, 3), maxRounds: integer(input.maxRounds, 1, 2), concurrency: integer(input.concurrency, 1, 3) };
 }
-function catalog(value: unknown) {
+function catalog(value: unknown, includeBranding: boolean) {
   const input = row(value); const research = row(input.research);
   const available = bool(input.available);
   const reason = choice(input.reason, ["ready", "not_configured", "simulation_enabled", "account_unavailable", "budget_unavailable", "model_unavailable", "paused", "service_unavailable"]);
@@ -82,7 +85,7 @@ function catalog(value: unknown) {
     return { model: id(model.model), provider: id(model.provider), reflections, speeds, maxOutputTokens: integer(model.maxOutputTokens, 1024, 65536), profiles };
   });
   if (available !== (reason === "ready") || (available && !models.length) || new Set(models.map(model => model.model)).size !== models.length) throw new Invalid();
-  return { available, reason, models, research: { search: bool(research.search), scrape: bool(research.scrape) } };
+  return { available, reason, models, research: { search: bool(research.search), scrape: bool(research.scrape), ...(includeBranding && research.branding === true ? { branding: true } : {}) } };
 }
 function result(value: unknown) {
   const input = row(value); const suppliedPlan = row(input.plan);
@@ -94,7 +97,7 @@ function result(value: unknown) {
     const source = row(value); const retrievedAt = text(source.retrievedAt, 40); if (!Number.isFinite(Date.parse(retrievedAt))) throw new Invalid();
     const snippet = text(source.text, 2000, true); sourceText += snippet.length;
     return { id: id(source.id), provider: id(source.provider), retrievedAt, url: httpsUrl(source.url), title: text(source.title, 512, true), text: snippet,
-      contentKind: choice(source.contentKind, ["search_excerpt", "page_markdown"]), verificationStatus: choice(source.verificationStatus, ["unverified"]), truncated: bool(source.truncated) };
+      contentKind: choice(source.contentKind, ["search_excerpt", "page_markdown", "page_branding"]), verificationStatus: choice(source.verificationStatus, ["unverified"]), truncated: bool(source.truncated) };
   });
   const citedSourceIds = list(input.citedSourceIds, 32, id); const ids = sources.map(source => source.id);
   if (sourceText > 32000 || new Set(ids).size !== ids.length || new Set(citedSourceIds).size !== citedSourceIds.length || citedSourceIds.some(id => !ids.includes(id))) throw new Invalid();
@@ -201,7 +204,7 @@ export function createIaoConsultationHandler(deps: Dependencies) {
         }
         if (![200, 202].includes(response.status)) throw new Invalid();
         const data = row(received); if (data.ok !== true) throw new Invalid();
-        return input.action === "catalog" ? json({ ok: true, catalog: catalog(data.catalog) })
+        return input.action === "catalog" ? json({ ok: true, catalog: catalog(data.catalog, req.headers.get("Accept") === 'application/json; profile=iao-page-branding') })
           : json({ ok: true, operation: operation(data.operation, input.operationId!) }, response.status);
       } finally { networkDeadline.close(); }
     } catch (error) {

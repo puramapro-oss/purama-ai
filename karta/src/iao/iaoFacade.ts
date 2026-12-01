@@ -128,7 +128,7 @@ export class IaoFacade {
     this.#sweep();
     const key = requestKey(request.tenantId, request.actorId, request.requestId);
     const fingerprint = fingerprintRequest(request);
-    const existing = this.#requests.get(key);
+    const existing = this.#retained(key);
     if (existing) {
       if (existing.fingerprint !== fingerprint) throw new IaoRequestConflictError("IAO request conflict");
       return replay(await (existing.pending ?? Promise.resolve(existing.response)));
@@ -170,14 +170,24 @@ export class IaoFacade {
   }
 
   recordKartaResult(tenantId: string, actorId: string, requestId: string, result: KartaIaoResult): IaoResponse {
-    const stored = this.#requests.get(requestKey(tenantId, actorId, requestId));
-    if (!stored) throw new IaoRequestNotFoundError("IAO request not found");
+    const stored = this.#lookup(tenantId, actorId, requestId);
     return clone(this.#settleResult(stored, result));
   }
 
   #lookup(tenantId: string, actorId: string, requestId: string): StoredRequest {
-    const stored = this.#requests.get(requestKey(tenantId, actorId, requestId));
+    const stored = this.#retained(requestKey(tenantId, actorId, requestId));
     if (!stored || stored.actorId !== actorId) throw new IaoRequestNotFoundError("IAO request not found");
+    return stored;
+  }
+
+  // A targeted read must honour the lease even between global sweeps.
+  #retained(key: string): StoredRequest | undefined {
+    const stored = this.#requests.get(key);
+    if (stored && !stored.pending && stored.terminalAt !== undefined &&
+      Date.now() - stored.terminalAt >= this.#retentionMs) {
+      this.#evict(key, stored);
+      return undefined;
+    }
     return stored;
   }
 
@@ -273,10 +283,14 @@ export class IaoFacade {
       if (stored.pending || stored.terminalAt === undefined) continue;
       const expired = now - stored.terminalAt >= this.#retentionMs;
       if (!expired && this.#requests.size <= this.#maxRequests) continue;
-      this.#requests.delete(key);
-      const conversation = conversationKey(stored.response.tenantId, stored.actorId, stored.conversationId);
-      if (this.#latestByConversation.get(conversation) === stored.response.requestId) this.#latestByConversation.delete(conversation);
+      this.#evict(key, stored);
     }
+  }
+
+  #evict(key: string, stored: StoredRequest): void {
+    this.#requests.delete(key);
+    const conversation = conversationKey(stored.response.tenantId, stored.actorId, stored.conversationId);
+    if (this.#latestByConversation.get(conversation) === stored.response.requestId) this.#latestByConversation.delete(conversation);
   }
 }
 

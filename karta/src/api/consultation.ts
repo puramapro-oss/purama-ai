@@ -62,8 +62,10 @@ export function parseConsultationAction(value: unknown): Action {
       if (new Set(input.reviewerModels).size !== input.reviewerModels.length || input.reviewerModels.includes(input.preferences.model)) return invalid();
     }
     if (row.research !== undefined) {
-      const research = record(row.research); exact(research, ["queries", "urls"]);
-      input.research = { queries: strings(research.queries, 3, 2000), urls: strings(research.urls, 6, 8192) };
+      const research = record(row.research); exact(research, ["queries", "urls", "branding"]);
+      input.research = { queries: strings(research.queries, 3, 2000), urls: strings(research.urls, 6, 8192),
+        ...(research.branding === undefined ? {} : { branding: bool(research.branding) }) };
+      if (input.research.branding && !input.research.urls.length) return invalid();
       for (const url of input.research.urls) {
         const parsed = new URL(url);
         if (parsed.protocol !== "https:" || parsed.username || parsed.password || /\s/.test(url)) return invalid();
@@ -94,7 +96,7 @@ export function projectConsultationCatalog(value: unknown): ConsultationCatalog 
   const available = bool(row.available);
   const reason = oneOf(row.reason, ["ready", "not_configured", "simulation_enabled", "account_unavailable", "budget_unavailable", "model_unavailable", "paused", "service_unavailable"] as const);
   if (available !== (reason === "ready") || (available && models.length === 0)) return upstream();
-  return { available, reason, models: models as ConsultationCatalog["models"], research: { search: bool(research.search), scrape: bool(research.scrape) } };
+  return { available, reason, models: models as ConsultationCatalog["models"], research: { search: bool(research.search), scrape: bool(research.scrape), ...(research.branding === true ? { branding: true } : {}) } };
 }
 function projectResearch(value: unknown): ConsultationPublicPlan["research"] {
   const research = record(value);
@@ -115,7 +117,7 @@ function projectResult(value: unknown): ConsultationPublicResult {
     const retrievedAt = string(source.retrievedAt, 40); if (!Number.isFinite(Date.parse(retrievedAt))) return upstream();
     const full = string(source.text, 200_000, false); const text = full.slice(0, Math.min(2000, remaining)); remaining -= text.length;
     return { id: identifier(source.id), provider: identifier(source.provider), retrievedAt, url, title: string(source.title, 4096, false).slice(0, 512), text,
-      contentKind: oneOf(source.contentKind, ["search_excerpt", "page_markdown"] as const),
+      contentKind: oneOf(source.contentKind, ["search_excerpt", "page_markdown", "page_branding"] as const),
       verificationStatus: oneOf(source.verificationStatus, ["unverified"] as const),
       truncated: bool(source.truncated) || text.length < full.length || (source.title as string).length > 512 };
   });

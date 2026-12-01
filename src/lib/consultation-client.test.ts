@@ -191,3 +191,19 @@ describe('consultation client boundary', () => {
     expect(consultationSourceUrl(value)).toBeNull();
   });
 });
+
+it('negotiates brand support and preserves a separately typed unverified design source', async () => {
+  const client = createConsultationClient('token');
+  const catalog = catalogFixture();
+  catalog.research.branding = true;
+  network.mockResolvedValueOnce(respond({ ok: true, catalog }));
+  expect((await client.catalog()).research.branding).toBe(true);
+  expect(network.mock.calls[0][1].headers.Accept).toBe('application/json; profile=iao-page-branding');
+  const operation = operationFixture();
+  const source = operation.result!.sources[0];
+  source.contentKind = 'page_branding'; source.provider = 'firecrawl';
+  network.mockResolvedValueOnce(respond({ ok: true, operation }));
+  const req = request(); req.research!.branding = true;
+  expect((await client.consult(req)).result!.sources[0]).toEqual(source);
+  expect(wireBody(1).research.branding).toBe(true);
+});
