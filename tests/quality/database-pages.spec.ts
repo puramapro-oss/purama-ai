@@ -110,8 +110,35 @@ test('published rules use public and render a nullable publication date honestly
   });
   await page.goto('/reglement');
   await expect(page.getByText('vtest-1', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Organisateur.*SASU PURAMA/i)).toHaveCount(0);
+  await expect(page.getByText(/nom et les coordonnées de l.organisateur/)).toBeVisible();
   await expect(page.getByText('Date de publication indisponible')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Preuve en attente' })).toBeDisabled();
+});
+
+test('rules distinguish a matching digest from a confirmed Bitcoin timestamp', async ({ page }) => {
+  await prepare(page);
+  await page.route('**/rest/v1/reglements**', route => json(route, [{
+    id: 'rules-fixture', version: '1', type: 'jeu_concours', content_hash: 'abc',
+    opentimestamps_proof: 'fixture', blockchain: 'bitcoin', published_at: null, content_url: null,
+  }]));
+  let result: Record<string, unknown> = { verified: true, hash_matches: true, pending_bitcoin: true };
+  await page.route('**/functions/v1/reglement-verify', route => json(route, result));
+  await page.goto('/reglement');
+  await expect(page.getByRole('heading', { name: 'Règlements Purama' })).toBeVisible();
+
+  const check = page.getByRole('button', { name: /^Vérifier/ });
+  await check.click();
+  await expect(page.getByText(/Ancré dans le bloc/)).toHaveCount(0);
+  await expect(page.getByRole('status')).toContainText('Empreinte conforme');
+  await expect(page.getByRole('status')).toContainText('Horodatage Bitcoin non confirmé');
+
+  result = { verified: false, hash_matches: false, pending_bitcoin: true };
+  await check.click();
+  await expect(page.getByRole('alert')).toContainText('Empreinte différente');
+  result = { verified: true };
+  await check.click();
+  await expect(page.getByRole('alert')).toContainText('Résultat de vérification indisponible');
 });
 
 test('failed rules request is not displayed as an empty publication list', async ({ page }) => {
