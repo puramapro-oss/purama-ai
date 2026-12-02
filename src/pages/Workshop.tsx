@@ -3,14 +3,14 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { Check, CheckCircle2, Code2, Copy, Download, Eye, Layers3, Loader2, RefreshCw, Square, Wand2 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import {
-  consumeWorkshopHandoff, isMissionRunning, isMissionTerminal, requestWorkshop, requestWorkshopArtifact, workshopPreviewDocument,
+  consumeWorkshopHandoff, getVerifiedWorkshopCommit, isMissionRunning, isMissionTerminal, requestWorkshop, requestWorkshopArtifact, workshopPreviewDocument,
   type MissionState, type TaskState, type WorkshopArtifact, type WorkshopDetail, type WorkshopDraft, type WorkshopMission, type WorkshopProject,
 } from '@/lib/workshop';
 
 const missionLabels: Record<MissionState, string> = {
   planning: 'Préparation', active: 'En attente ou en cours', paused: 'En pause',
   human_required: 'Décision nécessaire', external_required: 'Dépendance indisponible',
-  verified_done: 'Résultat vérifié', failed: 'Échec à résoudre', cancelled: 'Arrêt confirmé',
+  verified_done: 'Étapes vérifiées', failed: 'Échec à résoudre', cancelled: 'Arrêt confirmé',
   cancelling: 'Arrêt demandé',
 };
 const taskLabels: Record<TaskState, string> = {
@@ -311,6 +311,7 @@ function WorkshopSession({ userId }: { userId: string }) {
     setSelectedId(id);
   };
   const selectedProject = projects.find(project => project.id === projectId);
+  const verifiedCommit = mission && getVerifiedWorkshopCommit(mission);
   const activeTasks = mission?.tasks.filter(task => ['claimed', 'running', 'verifying'].includes(task.state)) ?? [];
   const currentLabel = mission && mission.state === 'active' && activeTasks.length ? 'Agents au travail' : mission && missionLabels[mission.state];
   const canStart = !!selectedProject?.ready && !listLoading && !pending && prompt.trim().length >= 20;
@@ -421,7 +422,8 @@ function WorkshopSession({ userId }: { userId: string }) {
               </div>
             </div>
           </li>)}</ol>
-          {mission.state === 'verified_done' && <WorkshopResult key={mission.id + ':' + mission.tasks.find(task => task.key === 'implementation')?.outputSha} mission={mission} />}
+          {verifiedCommit && <WorkshopResult key={mission.id + ':' + verifiedCommit} mission={mission} />}
+          {mission.state === 'verified_done' && !verifiedCommit && <p role="status" className="text-sm text-muted-foreground">Les fichiers seront disponibles après vérification d’une même version.</p>}
           {mission.state === 'cancelling' && <p role="status" className="text-sm text-muted-foreground">L’arrêt a été demandé. Le suivi reste actif jusqu’à sa confirmation par les agents.</p>}
           {!isMissionTerminal(mission.state) && mission.state !== 'cancelling' && <button type="button" onClick={() => void cancel()} disabled={!!pending} aria-busy={pending === 'cancel'}
             className="inline-flex items-center gap-2 rounded-xl border border-border px-4 py-2.5 text-sm hover:bg-secondary disabled:opacity-50">

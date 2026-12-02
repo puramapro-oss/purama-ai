@@ -8,6 +8,7 @@
   ],
   "git": {
     "deploymentEnabled": {
+      "feat/workshop-cloud-release-foundation-20261202": false,
       "feat/iao-native-tool-discovery-20261201": false,
       "audit/unlazy-reconciliation-20261125": false,
       "test/partner-discovery-postgres-20261124": false,
