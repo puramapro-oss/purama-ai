@@ -84,7 +84,7 @@ function parseMission(value: unknown): WorkshopMission {
 function parseTask(value: unknown): WorkshopTask {
   const item = object(value);
   const outputSha = item.outputSha == null ? null : text(item.outputSha, 64);
-  if (outputSha && !/^[0-9a-f]{40,64}$/i.test(outputSha)) throw invalid();
+  if (outputSha && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(outputSha)) throw invalid();
   return {
     id: uuid(item.id), key: text(item.key, 128), title: text(item.title),
     state: state(item.state, TASK_STATES), provider: item.provider == null ? null : text(item.provider, 128),

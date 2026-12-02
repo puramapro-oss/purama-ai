@@ -186,6 +186,15 @@ describe('verified workshop artifacts', () => {
 });
 
 describe('workshop response boundary', () => {
+  it.each([40, 64])('accepts complete %i-character Git object IDs in mission receipts', length => {
+    const outputSha = 'A'.repeat(length);
+    const detail = parseWorkshopDetail({ ...mission, tasks: [{ ...task, outputSha }] });
+    expect(detail.tasks[0].outputSha).toBe(outputSha);
+  });
+  it.each([39, 41, 52, 63, 65])('rejects %i-character Git object IDs in mission receipts', length => {
+    const outputSha = 'a'.repeat(length);
+    expect(() => parseWorkshopDetail({ ...mission, tasks: [{ ...task, outputSha }] })).toThrow(/invalide/);
+  });
   it('accepts verified evidence with a safe HTTPS preview', () => {
     expect(parseWorkshopDetail({ ...mission, previewUrl: 'https://preview.example/site' })).toMatchObject({
       state: 'verified_done', verifiedTasks: 1, previewUrl: 'https://preview.example/site',

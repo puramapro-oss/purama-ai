@@ -46,6 +46,8 @@ jobs:
         run: node --import tsx --test test/connectedResearch.native.mjs
       - name: LM Studio transport over local HTTP (synthetic server)
         run: npm run test:lmstudio:sockets
+      - name: Verify Git revision receipts before workshop export
+        run: node --import tsx --test test/workshopVerifiedCommit.native.mjs
       - name: Workshop admission races on a private native PostgreSQL cluster
         id: workshop_concurrency
         run: node --test test/chefWorkshopConcurrency.native.mjs
