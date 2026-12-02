@@ -12,15 +12,22 @@ vi.mock('@/integrations/supabase/client', () => ({ supabase: { functions: transp
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => auth }));
 
 const ID = '00000000-0000-4000-8000-000000000001';
-const TASK = '00000000-0000-4000-8000-000000000002';
 const project = { id: 'website', name: 'Mon site', ready: true, maxParallel: 2 };
 function detail(state = 'active') {
   const done = state === 'verified_done';
+  const tasks = [
+    ['implementation', 'Réaliser le site'],
+    ['functional-review', 'Vérifier le fonctionnement'],
+    ['security-review', 'Vérifier la sécurité'],
+  ].map(([key, title], index) => ({
+    id: `00000000-0000-4000-8000-00000000000${index + 2}`, key, title,
+    state: done ? 'verified_done' : state === 'cancelled' ? 'cancelled' : 'ready',
+    provider: null, attempt: 0, outputSha: done ? 'a'.repeat(40) : null, evidenceCount: done ? 2 : 0,
+  }));
   return {
     id: ID, projectId: 'website', title: 'Site restaurant', state,
     createdAt: '2026-11-12T12:00:00Z', updatedAt: '2026-11-12T12:00:00Z', finishedAt: done ? '2026-11-12T12:00:00Z' : null,
-    verifiedTasks: done ? 1 : 0, totalTasks: 1, usage: { tokens: 10, costMicros: 0 },
-    tasks: [{ id: TASK, key: 'implementation', title: 'Réaliser le site', state: done ? 'verified_done' : state === 'cancelled' ? 'cancelled' : 'ready', provider: null, attempt: 0, outputSha: done ? 'a'.repeat(40) : null, evidenceCount: done ? 2 : 0 }],
+    verifiedTasks: done ? tasks.length : 0, totalTasks: tasks.length, usage: { tokens: 10, costMicros: 0 }, tasks,
     previewUrl: done ? 'https://preview.example/site' : undefined,
   };
 }

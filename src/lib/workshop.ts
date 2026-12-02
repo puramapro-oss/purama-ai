@@ -1,4 +1,7 @@
 import { supabase } from '@/integrations/supabase/client';
+import { getVerifiedWorkshopCommit } from '../../karta/src/chef/workshop-verified-commit';
+
+export { getVerifiedWorkshopCommit };
 
 export const MISSION_STATES = ['planning', 'active', 'paused', 'human_required', 'external_required', 'verified_done', 'failed', 'cancelled', 'cancelling'] as const;
 export const TASK_STATES = ['pending', 'ready', 'claimed', 'running', 'verifying', 'retryable', 'blocked_human', 'blocked_external', 'verified_done', 'failed', 'cancelled'] as const;
@@ -198,11 +201,10 @@ export async function parseWorkshopArtifact(value: unknown, expected: { missionI
   return result;
 }
 export async function requestWorkshopArtifact(mission: WorkshopDetail, signal?: AbortSignal): Promise<WorkshopArtifact> {
-  const implementation = mission.tasks.filter(task => task.key === 'implementation' && task.state === 'verified_done');
-  if (mission.state !== 'verified_done' || mission.verifiedTasks !== mission.totalTasks
-    || implementation.length !== 1 || !implementation[0].outputSha) throw invalid();
+  const commitSha = getVerifiedWorkshopCommit(mission);
+  if (!commitSha) throw invalid();
   const result = await invokeWorkshop({ action: 'artifact', missionId: mission.id }, signal);
-  return parseWorkshopArtifact(result.artifact, { missionId: mission.id, commitSha: implementation[0].outputSha }, signal);
+  return parseWorkshopArtifact(result.artifact, { missionId: mission.id, commitSha }, signal);
 }
 
 /** The opaque iframe also excludes same-origin, forms, popups, top navigation and downloads. */

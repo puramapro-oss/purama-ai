@@ -160,14 +160,20 @@ describe('verified workshop artifacts', () => {
       { bytes: WORKSHOP_PREVIEW_LIMIT + 1 }, { bytes: 5 }, { fileName: '/index.html' }, { mediaType: 'image/svg+xml' },
     ]) await expect(parseWorkshopArtifact({ ...artifact(), preview: { ...artifact().preview, ...patch } }, artifactIdentity)).rejects.toThrow(/invalide/);
   });
-  it('sends only the mission identity and requires verified implementation evidence', async () => {
+  it('sends only the mission identity after all reviews verify the same revision', async () => {
     transport.invoke.mockResolvedValue({ data: { ok: true, artifact: artifact() }, error: null });
-    const complete = { ...parseWorkshopDetail(mission), tasks: [{ ...parseWorkshopDetail(mission).tasks[0], key: 'implementation' }] };
+    const tasks = ['implementation', 'functional-review', 'security-review'].map((key, index) => ({
+      ...task, key, id: `00000000-0000-4000-8000-00000000001${index + 2}`,
+    }));
+    const complete = parseWorkshopDetail({ ...mission, tasks, totalTasks: tasks.length, verifiedTasks: tasks.length });
     await expect(requestWorkshopArtifact(complete)).resolves.toMatchObject(artifactIdentity);
     expect(transport.invoke.mock.calls[0][1].body).toEqual({ action: 'artifact', missionId: mission.id });
     transport.invoke.mockClear();
     await expect(requestWorkshopArtifact({ ...complete, state: 'active' })).rejects.toThrow(/invalide/);
     await expect(requestWorkshopArtifact(parseWorkshopDetail(mission))).rejects.toThrow(/invalide/);
+    const mismatched = structuredClone(complete);
+    mismatched.tasks[1].outputSha = 'b'.repeat(40);
+    await expect(requestWorkshopArtifact(mismatched)).rejects.toThrow(/invalide/);
     expect(transport.invoke).not.toHaveBeenCalled();
   });
   it('discards an aborted artifact without retaining its content', async () => {
