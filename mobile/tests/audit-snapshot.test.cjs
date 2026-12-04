@@ -132,3 +132,18 @@ test('a wrong glob guard link cannot pass as an admitted local dependency', () =
     assert.throws(() => verifyAuditSnapshot(notLinked), /outside the audited registry graph/);
   }
 });
+
+
+test('the reviewed tar bridge is bound to the patched upstream and exact local link', () => {
+  const input = inputs();
+  assert.equal(verifyAuditSnapshot(input).registryPackageInstances, 881);
+  assert.deepEqual(input.lock.packages['node_modules/tar'], { resolved: 'compat/tar', link: true });
+  assert.equal(input.lock.packages['compat/tar'].name, '@purama/expo-tar-compat');
+  assert.equal(input.lock.packages['node_modules/tar-upstream'].name, 'tar');
+  assert.equal(input.lock.packages['node_modules/tar-upstream'].version, '8.0.2');
+  input.lock.packages['compat/tar'].dependencies['tar-upstream'] = 'npm:tar@7.5.22';
+  assert.throws(() => verifyAuditSnapshot(input), /changed its pinned upstream/);
+  const wrongLink = inputs();
+  wrongLink.lock.packages['node_modules/tar'].resolved = 'compat/unreviewed';
+  assert.throws(() => verifyAuditSnapshot(wrongLink), /outside the audited registry graph/);
+});

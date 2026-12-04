@@ -11,6 +11,7 @@ const localPackages = {
   'compat/glob': '@purama/expo-glob-compat',
   'compat/glob-minimatch': '@purama/glob-minimatch-guard',
   'compat/image-size': '@purama/metro-image-size-compat',
+  'compat/tar': '@purama/expo-tar-compat',
 };
 const localLinks = {
   'node_modules/decode-uri-component': 'compat/decode-uri-component',
@@ -18,6 +19,7 @@ const localLinks = {
   'node_modules/glob': 'compat/glob',
   'node_modules/minimatch': 'compat/glob-minimatch',
   'node_modules/image-size': 'compat/image-size',
+  'node_modules/tar': 'compat/tar',
 };
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
@@ -31,6 +33,10 @@ function registryPackageMultiset(lock) {
     if (Object.hasOwn(localPackages, location)) {
       if (entry.name !== localPackages[location] || entry.version !== '1.0.0' || entry.resolved) {
         throw new Error('An admitted local adapter has changed its package identity.');
+      }
+      if (location === 'compat/tar' && (Object.keys(entry.dependencies ?? {}).length !== 1 ||
+          entry.dependencies?.['tar-upstream'] !== 'npm:tar@8.0.2')) {
+        throw new Error('The admitted tar adapter has changed its pinned upstream dependency.');
       }
       continue;
     }
