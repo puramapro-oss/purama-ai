@@ -172,3 +172,32 @@ test('successful authorized live audit writes evidence without changing approved
   assert.equal(sha(fs.readFileSync(path.join(f.root, auditDir, 'snapshot.json'))), recordedBefore);
   assert.equal(sha(fs.readFileSync(path.join(f.root, auditDir, 'approved-report.json'))), reportBefore);
 });
+
+
+test('nonzero live audit distinguishes vulnerability counts from transport failure without exposing raw output', t => {
+  const f = fixture(); t.after(f.cleanup);
+  const report = JSON.parse(f.reportBytes);
+  report.metadata.vulnerabilities.high = 2;
+  report.metadata.vulnerabilities.critical = 1;
+  report.private = 'synthetic-private-output';
+  const options = { root: f.root, now: f.expiredAt + 1000, allowLiveAudit: true, writeEvidence: false };
+  assert.throws(() => qualifyAudit({ ...options, runAudit: () => ({ status: 1, stdout: Buffer.from(JSON.stringify(report)) }) }),
+    error => /high=2, critical=1/.test(error.message) && !error.message.includes('synthetic-private-output'));
+  assert.throws(() => qualifyAudit({ ...options, runAudit: () => ({ status: 1, stdout: Buffer.from(JSON.stringify({ error: { code: 'E503', summary: 'synthetic-private-output' } })) }) }),
+    error => /registry error E503/.test(error.message) && !error.message.includes('synthetic-private-output'));
+});
+
+test('failed audit diagnostics are bounded and never echo untrusted errors', t => {
+  const f = fixture(); t.after(f.cleanup);
+  const options = { root: f.root, now: f.expiredAt + 1000, allowLiveAudit: true, writeEvidence: false };
+  for (const [response, expected] of [
+    [{ status: null, error: Object.assign(new Error('synthetic-private-output'), { code: 'ETIMEDOUT' }) }, /process error ETIMEDOUT/],
+    [{ status: null, signal: 'SIGTERM' }, /terminated/],
+    [{ status: 1, stdout: Buffer.from('synthetic-private-output') }, /exit status 1/],
+    [{ status: 0, stdout: Buffer.alloc(0) }, /empty report/],
+    [{ status: 1, stdout: Buffer.from(JSON.stringify({ error: { code: 'synthetic-private-output' } })) }, /exit status 1/],
+  ]) {
+    assert.throws(() => qualifyAudit({ ...options, runAudit: () => response }),
+      error => expected.test(error.message) && !error.message.includes('synthetic-private-output'));
+  }
+});
