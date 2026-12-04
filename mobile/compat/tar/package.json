@@ -1,0 +1,17 @@
+{
+  "name": "@purama/expo-tar-compat",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Bridge Expo SDK 54 legacy writable extraction to the patched tar 8 input API",
+  "type": "commonjs",
+  "main": "index.cjs",
+  "files": [
+    "index.cjs"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "tar-upstream": "npm:tar@8.0.2"
+  }
+}
