@@ -94,3 +94,34 @@ test("privacy actions in the mobile settings component", async (t) => {
     }
   });
 });
+
+test("remaining mobile settings open their existing web destinations and handle failure", async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH });
+  t.after(() => browser.close());
+  const routes = {
+    parrainage: "/parrainage", concours: "/concours", tirage: "/dashboard/tirage",
+    boutique: "/dashboard/boutique", ecosystem: "/ecosystem", aide: "/dashboard/aide",
+    notifications: "/notification-settings", legal: "/mentions-legales",
+  };
+  for (const [id, route] of Object.entries(routes)) {
+    await t.test(id, async () => {
+      assert.ok(webRouter.includes('path="' + route + '"'));
+      const page = await browser.newPage();
+      try {
+        await mount(page, "android", true);
+        const action = page.getByTestId("settings-" + id);
+        await action.click();
+        assert.deepEqual(await page.evaluate(() => calls), ["https://purama-ai.purama.dev" + route]);
+        const error = page.getByRole("alert");
+        await error.waitFor({ timeout: 2000 });
+        assert.match(await error.textContent(), /Impossible/);
+        await page.evaluate(() => { window.fail = false; });
+        await action.click();
+        await error.waitFor({ state: "detached", timeout: 2000 });
+        assert.deepEqual(await page.evaluate(() => calls), Array(2).fill("https://purama-ai.purama.dev" + route));
+      } finally {
+        await page.close();
+      }
+    });
+  }
+});
