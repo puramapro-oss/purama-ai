@@ -76,3 +76,15 @@ La [réception hors connexion existante](./offline-reintegration-20261110.md) ra
 L'équipe propriétaire du pont T01/T03/T06 doit qualifier ces dépendances avant son activation. La route directe de qualification n'est pas activée pour les contourner. Aucun modèle supplémentaire n'est téléchargé sur ce disque et aucun fichier existant n'est supprimé. Les travaux du choix des compétences/connecteurs et de l'espace hors connexion restent séparés de ce delta.
 
 Après rétablissement de l'accès : vérifier l'existant avant installation, privilégier les poids déjà disponibles, qualifier les licences et modèles retenus, mesurer français/code/outils et consommation mémoire sur les mêmes tâches, puis intégrer ce transport sous l'admission matérielle et les autorisations du pont existant. La sélection graphique devra piloter ce pont ; aucune seconde IAO ni deuxième orchestrateur n'est nécessaire.
+
+## Qualification de Colibri
+
+Le banc KARTA accepte aussi une instance Colibri démarrée par son propriétaire sur la même machine. Le test utilise la route Messages du transport local existant et vérifie le modèle exact et sa capacité de conversation dans `GET /v1/models`. L’identifiant provient du serveur démarré. Une seule des variables de sélection Colibri et LM Studio peut valoir `1`. Pour lancer le test depuis le répertoire `karta` sous un shell POSIX :
+
+```sh
+PURAMA_COLIBRI_SMOKE=1 PURAMA_COLIBRI_MODEL='<identifiant du modèle chargé>' npm run qualify:lmstudio
+```
+
+L’origine par défaut est `http://127.0.0.1:8000`. `PURAMA_COLIBRI_URL` accepte une origine HTTP de bouclage. Un jeton local facultatif se configure avec `PURAMA_COLIBRI_TOKEN`. Le scénario demande un calcul déterminé à l’avance et vérifie la réponse. Les outils sont refusés tant que leur prise en charge par le modèle choisi n’est pas qualifiée. Ce banc vérifie le texte et utilise des données synthétiques. L’activation dans le produit, les performances sur appareil et l’ensemble des flux réseau d’IAO demandent des contrôles distincts.
+
+[Contrat API Colibri à la révision examinée](https://github.com/JustVugg/colibri/blob/2a89b1db88c2dac71d365c11385522da45e2e3b3/docs/api.md)

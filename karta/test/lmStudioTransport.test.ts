@@ -54,6 +54,13 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe("LM Studio through the existing KARTA Messages client", () => {
+  it("refuses Colibri tool calls before sharing a prompt or reaching the network", async () => {
+    const local = createRealClaudeClient({ lmStudio: { model, runtime: "colibri" } });
+    await expect(local.decide(input({ tools: [tool] }))).rejects.toThrow();
+    expect(transport).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
+  });
+
   it("rejects mixed local and native-account transports before any request", () => {
     expect(() => createRealClaudeClient({
       lmStudio: { model },
