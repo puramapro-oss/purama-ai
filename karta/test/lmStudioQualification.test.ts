@@ -17,6 +17,12 @@ const server = createServer(async (req, res) => {
   let raw = "";
   for await (const chunk of req) raw += chunk;
   res.setHeader("content-type", "application/json");
+  if (req.url === "/v1/models") {
+    res.end(JSON.stringify({ object: "list", data: [{
+      id: model, object: "model", owned_by: "colibri", capabilities: inventory === "ready" ? ["chat", "systemone"] : ["decision"],
+    }] }));
+    return;
+  }
   if (req.url === "/api/v1/models") {
     res.end(JSON.stringify({ models: [{ type: "llm", format: "gguf",
       loaded_instances: inventory === "missing" ? [] : [{ id: model }],
@@ -76,6 +82,29 @@ function records(run: Run) {
 }
 
 describe("existing LM Studio qualification CLI gates", () => {
+  it("qualifies Colibri text over loopback with an explicit, separately configured runtime", async () => {
+    const result = await runSmoke({ PURAMA_LMSTUDIO_SMOKE: "", PURAMA_COLIBRI_SMOKE: "1",
+      PURAMA_COLIBRI_MODEL: model, PURAMA_COLIBRI_URL: origin, PURAMA_COLIBRI_TOKEN: "colibri-test-key" });
+    expect(result.code).toBe(0);
+    expect(records(result).map(entry => [entry.case, entry.status])).toEqual([["exact_format", "PASS"]]);
+    expect(requests.map(req => req.path)).toEqual(["/v1/models", "/v1/messages"]);
+    expect(requests[0].headers.authorization).toBe("Bearer colibri-test-key");
+    expect(requests[1].headers["x-api-key"]).toBe("colibri-test-key");
+    expect(JSON.stringify(requests)).not.toMatch(/qualification-(cloud|ambient|local)-fixture/);
+  });
+
+  it("rejects simultaneous runtime selection before network I/O", async () => {
+    expect((await runSmoke({ PURAMA_COLIBRI_SMOKE: "1" })).code).toBe(1);
+    expect(requests).toEqual([]);
+  });
+
+  it("does not submit text to a Colibri decision-only model", async () => {
+    inventory = "no_tools";
+    expect((await runSmoke({ PURAMA_LMSTUDIO_SMOKE: "", PURAMA_COLIBRI_SMOKE: "1",
+      PURAMA_COLIBRI_MODEL: model, PURAMA_COLIBRI_URL: origin })).code).toBe(1);
+    expect(requests.map(req => req.path)).toEqual(["/v1/models"]);
+  });
+
   it("verifies exact text and structured tool through the real CLI without leaking cloud credentials", async () => {
     const result = await runSmoke();
     expect(result).toMatchObject({ code: 0, signal: null, stderr: "" });
