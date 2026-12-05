@@ -62,7 +62,11 @@ async function readBody(response: Response, signal?: AbortSignal | null): Promis
  * This checks the local server's report, not its honesty or whole-machine egress.
  */
 export function createLmStudioTransport(options: LmStudioOptions) {
-  const colibri = options.runtime === "colibri";
+  const runtime = options.runtime;
+  if (runtime !== undefined && runtime !== "lmstudio" && runtime !== "colibri") {
+    throw new Error("Moteur local invalide");
+  }
+  const colibri = runtime === "colibri";
   const origin = localOrigin(options.baseURL ?? (colibri ? "http://127.0.0.1:8000" : "http://127.0.0.1:1234"));
   const model = options.model;
   if (typeof model !== "string" || model.length < 1 || model.length > 200
