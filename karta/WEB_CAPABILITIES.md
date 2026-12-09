@@ -103,6 +103,58 @@ le fournisseur, ne pas promettre « exactement une fois ».
 
 ## Choix techniques étudiés
 
+### Connecteurs dans les parcours IAO
+
+| Outil | Point d’entrée | Données utilisées |
+| --- | --- | --- |
+| Perplexity Search | Consultation IA, recherche web | Extraits et URL des résultats, transmis à la consultation avec leur provenance |
+| Firecrawl Scrape | Consultation IA, URL à lire | Contenu principal Markdown. L’option de charte visuelle ajoute les couleurs et les familles de polices renvoyées par le fournisseur. |
+| PostHog | Maître des Publicités → Donner une mission → Entonnoir PostHog | Effectifs agrégés par étape et date du rapport en cache |
+| Composio | Même formulaire → Applications Composio ou Brief Notion | Applications actives de la session, ou texte de la page Notion configurée sélectionné pour cette mission |
+| Playwright MCP | Atelier de développement, commande `npm run qualify:playwright-mcp` à la racine | Contrôle de l’espace local PURAMA avec Chromium dans un profil de test temporaire |
+
+**Consultation IA.** La recherche et la lecture réutilisent les transports de
+`karta/src/knowledge/connected-research.ts`, la politique de consultation et le
+budget CHEF du propriétaire. La charte visuelle nécessite une sélection explicite
+et un plafond `research.brandingScrapeMaxCostMicros` pour le coût **total par page**
+avec les deux formats, dans `KARTA_CONSULTATION_POLICY_JSON`. Elle partage le POST
+de lecture. Le serveur limite les valeurs transmises au modèle. Les données du
+site sont des observations attribuées à l’URL.
+[Perplexity Search](https://docs.perplexity.ai/docs/search/quickstart) · [Firecrawl Scrape](https://docs.firecrawl.dev/features/scrape)
+
+**Brief marketing.** Les sélections font partie de la consigne authentifiée,
+avec son identité de soumission et son mécanisme de reprise. Le propriétaire
+choisit les sources à chaque mission. Un brief ordinaire ou simulé ne lit
+aucune de ces sources. La consigne et la sélection vont au modèle autorisé après
+les vérifications KARTA. Si une source demandée échoue, son état est
+`unavailable` et les résultats valides restent exploitables.
+La restitution utilise l’outil de notification au propriétaire, dans PURAMA et
+à l’adresse de son compte. KARTA retire la recherche web et la génération de
+PDF de la liste d’actions de cette mission avant l’inférence et l’exécution.
+
+Le pilote associe chaque fournisseur à un seul UUID propriétaire par instance.
+Définir les variables `KARTA_POSTHOG_*` et `KARTA_COMPOSIO_*` correspondantes
+dans le gestionnaire de secrets du serveur. Les noms figurent dans
+[`.env.example`](.env.example). Pour PostHog, choisir la région `eu` ou `us`
+et une clé personnelle de lecture restreinte au projet avec le droit
+`insight:read`. L’insight doit être un entonnoir ordonné de 2 à 8 événements
+sur sept jours, disposant d’un calcul en cache. Pour Composio, configurer une
+session existante rattachée à l’UUID du propriétaire et ses comptes autorisés.
+La lecture Notion nécessite en plus l’identifiant de la page de brief partagée.
+Les autres applications listées restent soumises à leurs permissions et à
+l’existence d’une action KARTA correspondante. Les outils natifs Gmail et
+Calendar restent les points d’entrée pour leurs actions existantes.
+[PostHog Insights](https://posthog.com/docs/api/insights) · [Sessions Composio](https://docs.composio.dev/docs/sessions-via-mcp) · [Intégration Notion](https://docs.composio.dev/toolkits/notion)
+
+**Parcours navigateur.** La commande utilise la version de Playwright du
+fichier de verrouillage et un Chromium de test compatible. L’exécutable peut
+être fourni par l’hôte via `PLAYWRIGHT_MCP_EXECUTABLE_PATH`. Le parcours utilise
+le serveur MCP local et une origine en boucle locale. Le résultat porte sur
+l’interface et le stockage de cet espace de test.
+[Playwright MCP](https://github.com/microsoft/playwright-mcp)
+
+### Autres choix étudiés
+
 La documentation et les licences ci-dessous ont été consultées. Aucun benchmark
 comparatif ni test sur compte réel n'a été effectué pour cette sélection.
 

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { normalizeChefCapabilitySelection, type ChefCapabilitySelection } from "./capability-selection.js";
 
 export type ChefProvider = "auto" | "codex" | "claude" | "glm";
 export type ChefAccessMode = "read" | "write";
@@ -27,6 +28,8 @@ export interface ChefBriefTask {
   estimatedTokens?: number;
   estimatedCostMicros?: number;
   verificationProfiles?: string[];
+  /** Optional selection contract. Absence preserves legacy task/driver behavior. */
+  capabilitySelection?: ChefCapabilitySelection;
 }
 
 export interface ChefBrief {
@@ -119,6 +122,7 @@ export function validateChefBrief(input: ChefBrief): void {
         throw new Error(`${label} invalide pour ${taskKey}`);
       }
     }
+    if (task.capabilitySelection !== undefined) normalizeChefCapabilitySelection(task.capabilitySelection);
     uniqueStrings(task.dependsOn, `dependsOn(${taskKey})`);
     const linked = uniqueStrings(task.requirementKeys, `requirementKeys(${taskKey})`);
     const verificationProfiles = uniqueStrings(task.verificationProfiles, `verificationProfiles(${taskKey})`);
@@ -163,7 +167,7 @@ export function validateChefBrief(input: ChefBrief): void {
     if (visited.has(key)) return;
     if (visiting.has(key)) throw new Error(`Cycle de dépendances détecté autour de ${key}`);
     visiting.add(key);
-    for (const dependency of tasks.get(key)?.dependsOn ?? []) visit(dependency);
+    for (const dependency of uniqueStrings(tasks.get(key)?.dependsOn, `dependsOn(${key})`)) visit(dependency);
     visiting.delete(key);
     visited.add(key);
   };
@@ -185,8 +189,8 @@ export function normalizeChefBrief(input: ChefBrief): ChefBrief {
         key: task.key.trim(),
         title: task.title.trim(),
         instructions: task.instructions.trim(),
-        dependsOn: [...(task.dependsOn ?? [])].sort(),
-        requirementKeys: [...task.requirementKeys].sort(),
+        dependsOn: uniqueStrings(task.dependsOn, `dependsOn(${task.key})`).sort(),
+        requirementKeys: uniqueStrings(task.requirementKeys, `requirementKeys(${task.key})`).sort(),
         provider: task.provider ?? "auto",
         accessMode: task.accessMode ?? "write",
         ...(task.scopeKey ? { scopeKey: task.scopeKey.trim() } : {}),
@@ -196,7 +200,9 @@ export function normalizeChefBrief(input: ChefBrief): ChefBrief {
         maxAttempts: task.maxAttempts ?? 3,
         ...(task.estimatedTokens !== undefined ? { estimatedTokens: task.estimatedTokens } : {}),
         ...(task.estimatedCostMicros !== undefined ? { estimatedCostMicros: task.estimatedCostMicros } : {}),
-        verificationProfiles: [...(task.verificationProfiles ?? [])].sort(),
+        verificationProfiles: uniqueStrings(task.verificationProfiles, `verificationProfiles(${task.key})`).sort(),
+        ...(task.capabilitySelection !== undefined
+          ? { capabilitySelection: normalizeChefCapabilitySelection(task.capabilitySelection) } : {}),
       }))
       .sort((a, b) => a.key.localeCompare(b.key)),
   };
