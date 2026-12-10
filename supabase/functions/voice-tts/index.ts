@@ -7,6 +7,7 @@ const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Expose-Headers": "X-Purama-TTS-Provider",
 };
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
@@ -26,26 +27,43 @@ Deno.serve(async (req) => {
     const { data: userData, error: userErr } = await userClient.auth.getUser(token);
     if (userErr || !userData?.user) return json({ error: "Unauthorized" }, 401);
 
-    const body = (await req.json()) as {
-      text?: string;
-      provider?: "openai" | "elevenlabs";
-      voice?: string;
-      speed?: number;
-    };
-    const text = (body.text ?? "").trim().slice(0, 4000);
+    let payload: unknown;
+    try {
+      payload = await req.json();
+    } catch {
+      return json({ error: "Invalid JSON" }, 400);
+    }
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      return json({ error: "Invalid request" }, 400);
+    }
+    const body = payload as Record<string, unknown>;
+    if (typeof body.text !== "string") return json({ error: "text required" }, 400);
+    const text = body.text.trim();
     if (!text) return json({ error: "text required" }, 400);
-
-    let provider = body.provider ?? "openai";
-    if (provider === "elevenlabs" && !ELEVENLABS_API_KEY) provider = "openai";
-    if (provider === "openai" && !OPENAI_API_KEY) {
-      return json({ error: "No TTS provider configured" }, 500);
+    if (text.length > 4000) return json({ error: "Text exceeds 4000 characters; split into complete segments" }, 413);
+    const provider = body.provider ?? "openai";
+    if (provider !== "openai" && provider !== "elevenlabs") {
+      return json({ error: "Unsupported TTS provider" }, 400);
+    }
+    if (body.voice !== undefined && (typeof body.voice !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(body.voice))) {
+      return json({ error: "Invalid voice identifier" }, 400);
+    }
+    if (body.speed !== undefined && (typeof body.speed !== "number" || !Number.isFinite(body.speed))) {
+      return json({ error: "Invalid speech speed" }, 400);
+    }
+    const requestedSpeed = typeof body.speed === "number" ? body.speed : 1;
+    if ((provider === "elevenlabs" && !ELEVENLABS_API_KEY) ||
+        (provider === "openai" && !OPENAI_API_KEY)) {
+      return json({ error: "Requested TTS provider unavailable" }, 503);
     }
 
     let audioRes: Response;
     if (provider === "elevenlabs") {
-      const voiceId = body.voice || "21m00Tcm4TlvDq8ikWAM";
+      const voiceId = typeof body.voice === "string" ? body.voice : "21m00Tcm4TlvDq8ikWAM";
+      const speed = Math.min(Math.max(requestedSpeed, 0.7), 1.2);
       audioRes = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
         method: "POST",
+        signal: AbortSignal.timeout(30_000),
         headers: {
           "xi-api-key": ELEVENLABS_API_KEY,
           "Content-Type": "application/json",
@@ -54,14 +72,15 @@ Deno.serve(async (req) => {
         body: JSON.stringify({
           text,
           model_id: "eleven_multilingual_v2",
-          voice_settings: { stability: 0.5, similarity_boost: 0.75 },
+          voice_settings: { stability: 0.5, similarity_boost: 0.75, speed },
         }),
       });
     } else {
-      const voice = body.voice || "nova";
-      const speed = Math.min(Math.max(body.speed ?? 1, 0.25), 4);
+      const voice = typeof body.voice === "string" ? body.voice : "nova";
+      const speed = Math.min(Math.max(requestedSpeed, 0.25), 4);
       audioRes = await fetch("https://api.openai.com/v1/audio/speech", {
         method: "POST",
+        signal: AbortSignal.timeout(30_000),
         headers: {
           Authorization: `Bearer ${OPENAI_API_KEY}`,
           "Content-Type": "application/json",
@@ -70,37 +89,39 @@ Deno.serve(async (req) => {
           model: "tts-1",
           input: text,
           voice,
-          format: "mp3",
+          response_format: "mp3",
           speed,
         }),
       });
     }
 
     if (!audioRes.ok) {
-      const t = await audioRes.text();
-      console.error("[tts]", provider, t);
-      return json({ error: "TTS failed", details: t }, 502);
+      console.error("[tts]", provider, audioRes.status);
+      return json({ error: "TTS failed" }, 502);
     }
 
+    const contentType = audioRes.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
+    if (contentType !== "audio/mpeg") return json({ error: "Invalid TTS audio response" }, 502);
     const buf = await audioRes.arrayBuffer();
+    if (buf.byteLength === 0) return json({ error: "Empty TTS audio response" }, 502);
     return new Response(buf, {
       status: 200,
       headers: {
         ...corsHeaders,
         "Content-Type": "audio/mpeg",
         "Cache-Control": "no-store",
+        "X-Purama-TTS-Provider": provider,
       },
     });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.error("[voice-tts]", msg);
-    return json({ error: msg }, 500);
+  } catch {
+    console.error("[voice-tts] request failed");
+    return json({ error: "TTS request failed" }, 502);
   }
 });
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
+    headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" },
   });
 }
