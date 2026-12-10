@@ -89,12 +89,18 @@ export class CommandChefVerifier implements ChefVerifier {
   async verify(cwdInput: string, profileNames: string[], signal?: AbortSignal): Promise<ChefVerificationResult> {
     if (signal?.aborted) throw new Error("Vérification CHEF annulée");
     const cwd = assertAllowedCwd(cwdInput, this.allowedRoots);
-    if (profileNames.length === 0) return { ok: false, evidence: [], error: "Aucun profil de vérification" };
-    if (new Set(profileNames).size !== profileNames.length) return { ok: false, evidence: [], error: "Profil de vérification dupliqué" };
+    const names = [...profileNames];
+    if (names.length === 0) return { ok: false, evidence: [], error: "Aucun profil de vérification" };
+    if (new Set(names).size !== names.length) return { ok: false, evidence: [], error: "Profil de vérification dupliqué" };
+    // Admit the complete chain before starting any command. Snapshot the request
+    // so a caller cannot change the approved sequence while a check is running.
+    for (const name of names) {
+      if (!this.profiles.has(name)) return { ok: false, evidence: [], error: `Profil inconnu: ${name}` };
+    }
 
     const evidence: ChefVerificationEvidence[] = [];
     let error: string | undefined;
-    for (const name of profileNames) {
+    for (const name of names) {
       const profile = this.profiles.get(name);
       if (!profile) { error = `Profil inconnu: ${name}`; break; }
       const result = await this.runProfile(cwd, profile, signal);
