@@ -4,6 +4,7 @@ import { isGlobalKillSwitchActive } from "../engine/killswitch.js";
 import { normalizeChefBrief, hashChefBrief, type ChefBrief } from "./brief.js";
 import { parseWorkshopProjects, workshopProjectHash, WORKSHOP_ID, WORKSHOP_UUID, type WorkshopProject } from "./workshop-config.js";
 import { buildWorkshopArtifact } from "./workshop-artifact.js";
+import { getVerifiedWorkshopCommit } from "./workshop-verified-commit.js";
 
 export class WorkshopError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) { super(message); }
@@ -132,16 +133,11 @@ export async function handleWorkshopRequest(userId: string, body: Record<string,
     const project = projects.find(candidate => candidate.id === mission.projectId);
     // Ownership of an old run does not retain access after removal from the project.
     if (!project) throw new WorkshopError(404,"WORKSHOP_NOT_FOUND","Projet introuvable.");
-    const expected = ["implementation", "functional-review", "security-review"];
-    const implementation = mission.tasks.find(task => task.key === "implementation");
-    const sha = implementation?.outputSha;
-    if (mission.state !== "verified_done" || !mission.finishedAt || mission.totalTasks !== expected.length ||
-        mission.verifiedTasks !== expected.length || typeof sha !== "string" || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(sha) ||
-        new Set(mission.tasks.map(task => task.key)).size !== expected.length ||
-        mission.tasks.some(task => !expected.includes(task.key) || task.state !== "verified_done" || task.outputSha !== sha || task.evidenceCount < 1)) {
+    const sha = getVerifiedWorkshopCommit(mission);
+    if (!sha) {
       throw new WorkshopError(409,"WORKSHOP_ARTIFACT_UNAVAILABLE","La création ne possède pas encore une version entièrement vérifiée.");
     }
-    try { return { ok: true, artifact: await buildWorkshopArtifact(project, mission.id, sha.toLowerCase()) }; }
+    try { return { ok: true, artifact: await buildWorkshopArtifact(project, mission.id, sha) }; }
     catch { throw new WorkshopError(409,"WORKSHOP_ARTIFACT_UNAVAILABLE","Les fichiers de cette version ne sont pas disponibles pour l’export."); }
   }
   if (body.action === "list") {

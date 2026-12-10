@@ -10,9 +10,9 @@ function mission(state = 'active') {
     createdAt: '2026-11-12T20:00:00Z', updatedAt: '2026-11-12T20:03:00Z', finishedAt: done ? '2026-11-12T20:03:00Z' : null,
     verifiedTasks: done ? 3 : 1, totalTasks: 3, usage: { tokens: 3210, costMicros: 1000 },
     tasks: [
-      { id: '00000000-0000-4000-8000-000000000011', key: 'plan', title: 'Architecture et parcours de réservation', state: 'verified_done', provider: 'codex', attempt: 1, outputSha: 'a'.repeat(40), evidenceCount: 2 },
-      { id: '00000000-0000-4000-8000-000000000012', key: 'implementation', title: 'Site responsive, menu et formulaire', state: done ? 'verified_done' : 'running', provider: 'codex', attempt: 1, outputSha: done ? 'b'.repeat(40) : null, evidenceCount: done ? 3 : 0 },
-      { id: '00000000-0000-4000-8000-000000000013', key: 'review', title: 'Tests des réservations et revue indépendante', state: done ? 'verified_done' : 'pending', provider: null, attempt: done ? 1 : 0, outputSha: done ? 'b'.repeat(40) : null, evidenceCount: done ? 2 : 0 },
+      { id: '00000000-0000-4000-8000-000000000011', key: 'implementation', title: 'Site responsive, menu et formulaire', state: 'verified_done', provider: 'codex', attempt: 1, outputSha: 'b'.repeat(40), evidenceCount: 2 },
+      { id: '00000000-0000-4000-8000-000000000012', key: 'functional-review', title: 'Tests des réservations', state: done ? 'verified_done' : 'running', provider: 'codex', attempt: 1, outputSha: done ? 'b'.repeat(40) : null, evidenceCount: done ? 3 : 0 },
+      { id: '00000000-0000-4000-8000-000000000013', key: 'security-review', title: 'Revue de sécurité indépendante', state: done ? 'verified_done' : 'pending', provider: null, attempt: done ? 1 : 0, outputSha: done ? 'b'.repeat(40) : null, evidenceCount: done ? 2 : 0 },
     ],
     ...(done ? { previewUrl: 'https://preview.example.invalid/restaurant' } : {}),
   };
@@ -78,6 +78,21 @@ test('an unavailable backend never produces a false result', async ({ page }) =>
   await expect(page.getByRole('alert')).toContainText('Les agents ne sont pas disponibles');
   await expect(page.getByRole('button', { name: 'Lancer la création' })).toBeDisabled();
   await expect(page.getByTestId('workshop-result')).toHaveCount(0);
+});
+test('reviews of different revisions leave the history visible without offering an export', async ({ page }) => {
+  const control = await fixture(page, 'verified_done');
+  await page.route('**/__workshop-fixture', async route => {
+    if (route.request().postDataJSON().action !== 'status') return route.fallback();
+    const changed = mission('verified_done');
+    changed.tasks[1].outputSha = 'a'.repeat(40);
+    await route.fulfill({ json: { ok: true, mission: changed } });
+  });
+  await page.goto('/tests/workshop-state/index.html');
+  await expect(page.getByRole('heading', { name: 'Créer le site du restaurant avec menu et réservations' })).toBeVisible();
+  await expect(page.getByText('Les fichiers seront disponibles après vérification d’une même version.')).toBeVisible();
+  await expect(page.getByTestId('workshop-result')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Accéder aux fichiers' })).toHaveCount(0);
+  expect(control.calls.filter(call => call.action === 'artifact')).toHaveLength(0);
 });
 test('verified artifact: opaque interactive preview, blocked fetch and byte-identical source download', async ({ page }, testInfo) => {
   let networkRequests = 0;
