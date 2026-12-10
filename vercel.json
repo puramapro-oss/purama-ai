@@ -8,7 +8,9 @@
   ],
   "git": {
     "deploymentEnabled": {
+      "audit/iao-chef-selection-reconciliation-20261201": false,
       "feat/iao-native-tool-discovery-20261201": false,
+      "fix/iao-capability-selection-20261128-e205": false,
       "audit/unlazy-reconciliation-20261125": false,
       "test/partner-discovery-postgres-20261124": false,
       "fix/iao-wealth-evidence-20261124": false,
