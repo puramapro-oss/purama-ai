@@ -41,7 +41,12 @@ function requiredTier(input: ChefCostRouteInput): ChefModelTier {
  * turn a task that requires MAX into STANDARD/FAST.
  */
 export function routeChefModel(input: ChefCostRouteInput): ChefCostRoute {
-  if (!Number.isInteger(input.failureCount) || input.failureCount < 0) throw new Error("failureCount invalide");
+  if (!["low", "medium", "high", "critical"].includes(input.risk)) throw new Error("risk invalide");
+  if (!["trivial", "standard", "complex", "expert"].includes(input.complexity)) throw new Error("complexity invalide");
+  for (const flag of ["architecture", "securitySensitive", "independentReview"] as const) {
+    if (input[flag] !== undefined && typeof input[flag] !== "boolean") throw new Error(`${flag} invalide`);
+  }
+  if (!Number.isSafeInteger(input.failureCount) || input.failureCount < 0) throw new Error("failureCount invalide");
 
   for (const tier of ["fast", "standard", "max"] as const) {
     const value = input.estimatedCostMicrosByTier[tier];
