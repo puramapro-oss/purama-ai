@@ -111,6 +111,8 @@ export function createLmStudioTransport(options: LmStudioOptions) {
     const headers = new Headers(init.headers);
     headers.delete("authorization");
     headers.delete("cookie");
+    // The HTTP client must recalculate length after JSON normalization.
+    headers.delete("content-length");
     headers.set("x-api-key", token ?? "lm-studio-local");
     return request("/v1/messages", { ...init, body, headers });
   };
