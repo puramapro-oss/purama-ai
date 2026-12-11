@@ -99,11 +99,20 @@ export function createLmStudioTransport(options: LmStudioOptions) {
     if (url !== `${origin}/v1/messages` || init?.method !== "POST") {
       throw new Error("Destination LM Studio refusée");
     }
+    // Recheck the pinned model at the transport boundary, before any prompt leaves KARTA.
+    if (typeof init.body !== "string") throw new Error("Corps de requête locale invalide");
+    let payload: unknown;
+    try { payload = JSON.parse(init.body); } catch { throw new Error("Corps de requête locale invalide"); }
+    if (!record(payload) || !Object.hasOwn(payload, "model") || payload.model !== model) {
+      throw new Error("Modèle de requête locale non qualifié");
+    }
+    // Serialize the parsed value so duplicate JSON keys cannot be interpreted differently by the server.
+    const body = JSON.stringify(payload);
     const headers = new Headers(init.headers);
     headers.delete("authorization");
     headers.delete("cookie");
     headers.set("x-api-key", token ?? "lm-studio-local");
-    return request("/v1/messages", { ...init, headers });
+    return request("/v1/messages", { ...init, body, headers });
   };
   const clientOptions: Partial<ClientOptions> = {
     baseURL: origin,
