@@ -1,0 +1,16 @@
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> karta-engine@1.0.0 test
+> vitest run --run test/chefCapabilitySelection.test.ts test/chefCapabilitySelectionRecovery.test.ts test/chefCapabilitySelectionSearchBound.test.ts test/chefCapabilityRuntime.test.ts test/chefCodexCliDriver.test.ts test/chefDriver.test.ts test/webCapabilityPlan.test.ts test/chefSupervisor.test.ts test/chefCapabilityPersistence.test.ts
+
+
+ RUN  v5.0.3 /workspace/scratch/e205f1e86def/purama-ai/karta
+
+
+ Test Files  9 passed (9)
+      Tests  252 passed (252)
+   Start at  23:31:40
+   Duration  6.71s (tests 92%, transform 5%, import 2%)
+
+    Isolate  9 workers spawned · ~122ms startup each (spawn + environment, per file)
+             at least ~427ms faster with isolate: false — reuses workers across files instead of one per file

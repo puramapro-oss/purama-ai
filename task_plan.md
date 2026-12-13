@@ -352,3 +352,26 @@ Registre : `qa/iao-release-qualification-20261123/audit-ledger.json`. Responsabl
 
 - Qualification élargie : 65 nouveaux cas serveur, 9 CLI, 4 client et 24 scénarios navigateur ; trois corrections bornées avec preuves avant/après. CI du candidat à exécuter avant intégration.
 - Composant local réel : 5/7 oracles passent ; JSON contraint HTTP501 et socket Compute Fabric refusé conservés comme blocages. Aucun déploiement natif ni cloud payant.
+
+## Sélection CHEF — correction ciblée du 28 novembre 2026
+
+Identité : `CHATGPT-IAO-CAPABILITY-SELECTION-20261128-E205`, dépôt `puramapro-oss/purama-ai`, branche isolée `fix/iao-capability-selection-20261128-e205`, base exacte `3ffd261162d289bb9de051f31e28caf15710e611` de la consolidation `audit/reliability-oauth-20261110`.
+
+Conception : `PRET_A_CODER` pour le contrat de sélection du 12 novembre, couvert par la validation collective du 21 novembre et la demande actuelle de correction et vérification. Les nouvelles sources communautaires/GitHub et le dimensionnement adaptatif global restent des raccordements à qualifier ; leur description ne les déclare pas exécutés.
+
+Responsable produit : `/root`. Revue et tests de régression indépendants : `/root/capability_audit`, propriétaire du seul nouveau fichier `karta/test/chefCapabilitySelectionRecovery.test.ts`. Source et documentation : `/root`. Aucun worktree Mac ou autre chantier n'est modifié.
+
+Périmètre : `karta/src/chef/capability-selection.ts`, tests de récupération et de borne de recherche, `docs/chef-capability-selection.md`, ce suivi et `qa/iao-capability-selection-20261128/`.
+
+Critères : corriger les faux blocages de budget et de cardinalité sur combinaisons admissibles ; ne pas masquer un refus web terminal par une dépendance indisponible ; garder choix manuel, exclusions, identité, versions et budgets ; borner la recherche et distinguer sa limite d'une impossibilité ; observer les régressions avant/après, l'oracle indépendant et les contrats du runtime. Conserver le refus du direct Codex tant qu'il n'applique pas réellement les capacités.
+
+État initial : 22 nouveaux tests exécutés avant correction, 9 échecs attendus / 13 réussites. Un test comprend 200 petits catalogues comparés à une énumération indépendante. Le journal final précisera les vérifications de la version corrigée, l'analyse d'impact et les limites ; aucune production n'est déclarée qualifiée ici.
+
+
+### Réception du correctif de sélection — 28 novembre 2026
+
+L'ensemble de reproduction a été complété à 24 nouveaux tests avant correction : 10 échecs attendus et 14 réussites. Deux tests de borne ont ensuite été ajoutés. Résultat final : **252/252** dans neuf fichiers, dont **26 nouveaux tests** et un test comprenant 200 catalogues à oracle indépendant ; typage et compilation KARTA réussis.
+
+GitNexus ciblé : impact amont LOW (trois appelants), diff de la source HIGH (14 symboles, six flux), staging source et tests HIGH (44 symboles, six flux), comparaison historique avec main CRITICAL (443 fichiers KARTA). Les limites d'indexation et le rapprochement de chemins sont explicités dans `qa/iao-capability-selection-20261128/README.md`. Revue indépendante du code et du contrat : aucun blocage identifié.
+
+Le périmètre comprend aussi la désactivation Vercel de la seule branche `fix/iao-capability-selection-20261128-e205`. Le dossier de preuve et la documentation décrivent les raccordements restant à qualifier ; aucun déploiement, migration distante ou fournisseur réel n'est déclaré reçu. La remise porte sur une proposition de correction isolée de la consolidation.

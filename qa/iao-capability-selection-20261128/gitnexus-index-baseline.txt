@@ -1,0 +1,25 @@
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+  GitNexus Analyzer (1.6.12)
+
+  GitNexus Analyzer (1.6.12)
+  Warning: no .git directory found — commit-tracking and incremental updates disabled.
+
+[2K
+Index lock: OS socket lock unavailable here — using the file lock.
+{"level":40,"time":1795904984152,"name":"gitnexus","lang":"typescript","skippedKeys":1,"skippedKeyNames":["get"],"fanoutCap":32,"msg":"property-dispatch: keys over the fan-out cap were dropped (no CALLS synthesized for them)"}
+{"level":40,"time":1795904984566,"name":"gitnexus","language":"typescript","context":"binding:test/customAuthorization.test.ts\u0000scope:test/customAuthorization.test.ts#705:82-722:3:Function\u0000buildContext","candidateCount":33,"cap":32,"msg":"callable-value-flow: candidate set exceeded the cap; no partial CALLS emitted"}
+{"level":40,"time":1795904984566,"name":"gitnexus","language":"typescript","context":"binding:test/customAuthorization.test.ts\u0000scope:test/customAuthorization.test.ts#742:105-753:3:Function\u0000buildContext","candidateCount":33,"cap":32,"msg":"callable-value-flow: candidate set exceeded the cap; no partial CALLS emitted"}
+{"level":40,"time":1795904984566,"name":"gitnexus","language":"typescript","context":"binding:test/setup.ts\u0000scope:test/setup.ts#1:0-10:0:Module\u0000fetch","candidateCount":33,"cap":32,"msg":"callable-value-flow: candidate set exceeded the cap; no partial CALLS emitted"}
+{"level":40,"time":1795904984819,"name":"gitnexus","msg":"[scope-resolution] 223 property read/write site(s) name a field that IS defined in this workspace, but only in another language, so per-language inference declined to link them. Queries for these fields return an empty result that does NOT mean \"unused\" — it means the definition anchor is in a different language. Affected: attempts (javascript), denied (javascript), pid (javascript), user (javascript), additionalProperties (typescript), apiKey (typescript), arithmetic (typescript), asOf (typescript), authorization (typescript), availability (typescript), …"}
+{"level":40,"time":1795904985004,"name":"gitnexus","truncation":{"truncated":true,"entryPointCandidatesDropped":373,"entryPointsUnexplored":0,"walksCutByBudget":59,"tracesDepthCapped":4,"calleesDropped":4308,"processesDropped":0},"msg":"[processes] 675 flows reported, but whole flows are MISSING: 373 of 573 candidate entry point(s) never ranked in, 0 ranked entry point(s) never traced, 0 deduplicated flow(s) dropped at maxProcesses, 4 trace(s) cut at maxTraceDepth, 4308 callee(s) skipped at maxBranching, 59 walk(s) cut by the per-entry trace budget. An absent flow does NOT mean the code path does not exist."}
+[2K
+FTS disabled for this index. To enable keyword search, run gitnexus analyze without --skip-fts and with GITNEXUS_SKIP_FTS unset.
+{"level":30,"time":1795904987295,"name":"gitnexus","msg":"name-fallback resolution: 1 call site (1 distinct caller-file/name pairs), 0 refused as impossible (guessed/refused by language: javascript 1/0)"}
+
+  Repository indexed successfully (42.3s)
+
+  12,884 nodes | 40,217 edges | 667 clusters | 675 flows
+  /workspace/scratch/e205f1e86def/purama-ai/karta
+
+  FTS disabled for this index. To enable keyword search, run gitnexus analyze without --skip-fts and with GITNEXUS_SKIP_FTS unset.

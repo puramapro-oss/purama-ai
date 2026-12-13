@@ -1,0 +1,107 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-11-28T22:40:46.076673+00:00",
+  "status": "PASS_LOCAL_PARTIAL_PRODUCT",
+  "repository": "puramapro-oss/purama-ai",
+  "base_commit": "3ffd261162d289bb9de051f31e28caf15710e611",
+  "base_tree": "5553972b28e691d3bc1492f219266be9bcb282c2",
+  "base_branch": "audit/reliability-oauth-20261110",
+  "review_branch": "fix/iao-capability-selection-20261128-e205",
+  "default_branch_commit": "ae84415be0b9516422805910be999a2c1e6350c0",
+  "runtime": {
+    "node": "v24.22.3",
+    "vitest": "5.0.3",
+    "dependency_install": "npm ci --ignore-scripts --no-audit --no-fund"
+  },
+  "verification": {
+    "baseline_recovery_tests": {
+      "exit_code": 1,
+      "passed": 14,
+      "failed": 10,
+      "total": 24,
+      "expected_regression_failures": true,
+      "log": "before-recovery.txt"
+    },
+    "final_targeted_tests": {
+      "exit_code": 0,
+      "passed": 252,
+      "failed": 0,
+      "files": 9,
+      "new_tests": 26,
+      "log": "after-targeted.txt",
+      "duration_seconds": 6.71
+    },
+    "property_oracle": {
+      "catalogs": 200,
+      "seed": 20261128,
+      "max_capabilities": 7,
+      "included_in_vitest_total": true,
+      "independent_exhaustive_subset_oracle": true
+    },
+    "typecheck": {
+      "command": "npm run typecheck",
+      "exit_code": 0,
+      "log": "typecheck.txt"
+    },
+    "build": {
+      "command": "npm run build",
+      "exit_code": 0,
+      "log": "build.txt"
+    },
+    "gitnexus": {
+      "version": "1.6.12",
+      "scope": "KARTA baseline index; not whole repository",
+      "impact_risk": "LOW",
+      "upstream_callers": 3,
+      "diff_risk": "HIGH",
+      "diff_symbols": 14,
+      "diff_flows": 6,
+      "main_comparison_risk": "CRITICAL",
+      "main_files": 443,
+      "main_symbols": 11022,
+      "main_flows": 675,
+      "graph_coverage_incomplete": true,
+      "fts_available": false,
+      "staged": {
+        "risk": "HIGH",
+        "files": 3,
+        "symbols": 44,
+        "flows": 6,
+        "log": "gitnexus-detect-staged.txt"
+      }
+    },
+    "independent_review": {
+      "code": "no blocking finding reported",
+      "documentation": "no blocking finding reported",
+      "automated_certification": false
+    }
+  },
+  "limits": [
+    "Only targeted suites run; not the entire repository suite.",
+    "External providers and accounts use fixtures.",
+    "No deployed ONE end-to-end receipt.",
+    "No claim of global optimality or universal correctness.",
+    "No new GitHub/community adapter is implemented by this change.",
+    "Direct Codex capability guard preserved.",
+    "Remote CI result must be checked separately."
+  ],
+  "sha256": {
+    "karta/src/chef/capability-selection.ts": "b9ab7ffd64972a6c742ac24bd1ce7f5c50b98b252b7adbe22522922976a56b28",
+    "karta/test/chefCapabilitySelectionRecovery.test.ts": "14f3cf71bfd9537f013d8e7b5bce51b28455163a2c62573ba4eaef4767184339",
+    "karta/test/chefCapabilitySelectionSearchBound.test.ts": "a08fe14f26d87eaeaaff59b601881425423fe31c93d6c143b47fae632dcc903c",
+    "docs/chef-capability-selection.md": "8891a0bd0e36772d573111b3e40b95513375d026f706505fe3e88c412db3cd65",
+    "task_plan.md": "28d5270a795436211aa2b36a69ff14baf8e96e59af9736e4742205e2d583d29c",
+    "vercel.json": "d1592f2e178c14789500dc18a1bd69a3de32e6c345ea1393c109a21912063240",
+    "qa/iao-capability-selection-20261128/README.md": "793809ad01e8d0298f244775c77ac1c8ff88fd80d4457d49d94a85f1b1f5c7bc",
+    "qa/iao-capability-selection-20261128/after-targeted.txt": "522175660193059950d8b679197d0f019931d1f54e4faf2bb73ad1fe2b7a027d",
+    "qa/iao-capability-selection-20261128/before-recovery.txt": "dcda339e3ecfad94a6a2284d0c9a1ddc899d728bdb16f09603c55532d2f0f2c0",
+    "qa/iao-capability-selection-20261128/build.txt": "ecaad19a343171d9e69651f326a3b4070eca47d096898c49d235aef45e64ac05",
+    "qa/iao-capability-selection-20261128/gitnexus-compare-main.txt": "21c0d414e44aac1ea8f1ec0243d0549755cafb131d345b6f49be57dab53cf637",
+    "qa/iao-capability-selection-20261128/gitnexus-detect-scoped.txt": "5a801751b96ced516e33640945f412fed086f5862b722b93002630a80587a7b6",
+    "qa/iao-capability-selection-20261128/gitnexus-impact.txt": "38bdc1b6442bd286c74459a1c693d6fd95727b0d47c99513615c6a39310e7148",
+    "qa/iao-capability-selection-20261128/gitnexus-index-baseline.txt": "d97b81e4342fd8c636c111262a65a55f5a33a5feb02d15c521f65bb98e90839b",
+    "qa/iao-capability-selection-20261128/typecheck.txt": "1ec69788b3cdadf508e02dfbc57a867f46cb26ef267d4d55cee0799fb6ce3ce8",
+    "qa/iao-capability-selection-20261128/gitnexus-detect-staged.txt": "d1deee5060346428975b042b18339aec8f172dd3d9079a450c0b570ac5f8484e"
+  },
+  "evidence_log_normalization": "Only trailing whitespace at EOF normalized to one final newline; interior log contents preserved."
+}

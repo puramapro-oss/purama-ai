@@ -53,6 +53,9 @@ export interface ChefCapabilityResolution {
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/;
 const VERSION = /^[A-Za-z0-9][A-Za-z0-9._:+-]{0,119}$/;
 const MAX_SNAPSHOT_AGE_MS = 5 * 60_000;
+// Recovery explores exact sets, not just coverage: shared dependencies change
+// future costs and slot usage. Keep this deterministic work budget finite.
+const MAX_RECOVERY_STATES = 4096;
 // These obstacles concern this candidate's availability, not a refused mandate.
 // A separately authorized connector may satisfy the same need. All permission,
 // identity, challenge and uncertain-effect results remain terminal.
@@ -172,7 +175,8 @@ function parseContext(value: unknown): ChefCapabilityContext {
 /** Pure, deterministic preparation. It neither grants rights nor invokes skills,
  * connects accounts, reserves money or executes tools. The host must enforce the
  * selected version/allowlist at invocation and revalidate before an external effect.
- * Automatic coverage is greedy and bounded; it is not a global optimum guarantee. */
+ * Automatic coverage uses a greedy fast path with bounded recovery on failure;
+ * it is not a global optimum guarantee. */
 export function resolveChefCapabilities(
   selection: ChefCapabilitySelection,
   suppliedContext: unknown,
@@ -220,15 +224,12 @@ export function resolveChefCapabilities(
   type Evaluation = { ok: true } | { ok: false; reason: string; terminal: boolean };
   const evaluate = (keys: Set<string>): Evaluation => {
     for (const key of [...keys].sort(compare)) {
-      const capability = byId.get(key)!;
       if (excluded.has(key)) return { ok: false, reason: "capability_excluded", terminal: false };
-      if (!capability.qualified || !capability.available || !capability.authorized) {
-        return { ok: false, reason: "capability_unavailable", terminal: false };
-      }
     }
-    // Check all web decisions before rejecting an unknown skill cost. Otherwise
-    // an earlier cheap/unknown dependency could hide a terminal permission denial
-    // and allow another candidate to bypass it.
+    // Inspect every relevant web decision before returning a recoverable obstacle.
+    // A missing dependency, unknown cost or expired route must not mask a terminal
+    // denial later in the closure. Explicitly excluded paths stay out of scope.
+    let webObstacle: Extract<Evaluation, { ok: false }> | null = null;
     for (const key of [...keys].sort(compare)) {
       const capability = byId.get(key)!;
       if (capability.kind === "connector" && !webCosts.has(key)) {
@@ -238,12 +239,22 @@ export function resolveChefCapabilities(
         catch { return { ok: false, reason: "connector_context_invalid", terminal: true }; }
         if (webPlan.status !== "preparation_ready"
           || !["structured_route_prepared", "validated_recipe_prepared"].includes(webPlan.reason)) {
-          return { ok: false, reason: `connector_${webPlan.reason}`, terminal: !RETRYABLE_WEB_OBSTACLES.has(webPlan.reason) };
+          const obstacle = { ok: false as const, reason: `connector_${webPlan.reason}`, terminal: !RETRYABLE_WEB_OBSTACLES.has(webPlan.reason) };
+          if (obstacle.terminal) return obstacle;
+          webObstacle ??= obstacle;
+          continue;
         }
         if (webPlan.estimatedExecutionCostMicros === null) return { ok: false, reason: "capability_cost_unknown", terminal: true };
         webCosts.set(key, webPlan.estimatedExecutionCostMicros);
       }
     }
+    for (const key of [...keys].sort(compare)) {
+      const capability = byId.get(key)!;
+      if (!capability.qualified || !capability.available || !capability.authorized) {
+        return { ok: false, reason: "capability_unavailable", terminal: false };
+      }
+    }
+    if (webObstacle) return webObstacle;
     for (const key of [...keys].sort(compare)) {
       if (costs.has(key)) continue;
       const capability = byId.get(key)!;
@@ -264,7 +275,7 @@ export function resolveChefCapabilities(
     const evaluation = evaluate(chosen);
     if (!evaluation.ok) return result("blocked", evaluation.reason);
   } else {
-    const candidates: Array<{ id: string; keys: Set<string> }> = [];
+    const candidates: Array<{ id: string; keys: Set<string>; coveredNeeds: Set<string> }> = [];
     let obstacle = "needs_uncovered";
     for (const capability of [...context.capabilities].sort((a, b) => compare(a.id, b.id))) {
       if (!capability.provides.some(need => needs.has(need)) || excluded.has(capability.id)) continue;
@@ -275,22 +286,60 @@ export function resolveChefCapabilities(
         if (obstacle === "needs_uncovered") obstacle = evaluation.reason;
         continue;
       }
-      candidates.push({ id: capability.id, keys });
+      candidates.push({ id: capability.id, keys, coveredNeeds: coverage(keys) });
     }
-    while (coverage(chosen).size < needs.size) {
-      const covered = coverage(chosen);
-      const options = candidates.flatMap(candidate => {
-        const combined = new Set([...chosen, ...candidate.keys]);
-        const gain = [...coverage(combined)].filter(need => !covered.has(need)).length;
+    const optionsFor = (current: Set<string>, recordObstacle = false) => {
+      const covered = coverage(current);
+      return candidates.flatMap(candidate => {
+        const gain = [...candidate.coveredNeeds].filter(need => !covered.has(need)).length;
         if (gain === 0) return [];
-        if (combined.size > preferences!.maxSelected) { obstacle = "selection_limit"; return []; }
+        const combined = new Set([...current, ...candidate.keys]);
+        if (combined.size > preferences!.maxSelected) {
+          if (recordObstacle) obstacle = "selection_limit";
+          return [];
+        }
         const cost = totalCost(combined);
-        if (!Number.isSafeInteger(cost) || cost > budget) { obstacle = "budget_insufficient"; return []; }
-        const quality = Math.min(...[...candidate.keys].filter(key => !chosen.has(key)).map(key => byId.get(key)!.quality ?? -1));
+        if (!Number.isSafeInteger(cost) || cost > budget) {
+          if (recordObstacle) obstacle = "budget_insufficient";
+          return [];
+        }
+        const quality = Math.min(...[...candidate.keys].filter(key => !current.has(key)).map(key => byId.get(key)!.quality ?? -1));
         return [{ ...candidate, combined, gain, quality, cost }];
       }).sort((a, b) => b.gain - a.gain || b.quality - a.quality || a.cost - b.cost || compare(a.id, b.id));
-      if (options.length === 0) return result("blocked", obstacle);
+    };
+    while (coverage(chosen).size < needs.size) {
+      const options = optionsFor(chosen, true);
+      if (options.length === 0) break;
       chosen = options[0].combined;
+    }
+    if (coverage(chosen).size < needs.size) {
+      // A greedy dead end is not proof that no affordable combination exists.
+      // Reconsider from the empty set, using only the already admitted candidates.
+      const visited = new Set<string>();
+      let searchLimited = false;
+      const recover = (current: Set<string>): Set<string> | null => {
+        const signature = [...current].sort(compare).join("\u0000");
+        if (visited.has(signature)) return null;
+        if (visited.size >= MAX_RECOVERY_STATES) { searchLimited = true; return null; }
+        visited.add(signature);
+        const covered = coverage(current);
+        if (covered.size === needs.size) return current;
+        const options = optionsFor(current);
+        // Branch on the least-supported missing need; every valid completion
+        // must contain a candidate covering it. Ties use canonical need order.
+        const missing = [...needs].filter(need => !covered.has(need)).map(need => ({
+          need, options: options.filter(option => option.coveredNeeds.has(need)),
+        })).sort((a, b) => a.options.length - b.options.length || compare(a.need, b.need));
+        for (const option of missing[0].options) {
+          const recovered = recover(option.combined);
+          if (recovered) return recovered;
+          if (searchLimited) return null;
+        }
+        return null;
+      };
+      const recovered = recover(new Set());
+      if (!recovered) return result("blocked", searchLimited ? "selection_search_limit" : obstacle);
+      chosen = recovered;
     }
   }
   if (chosen.size > preferences.maxSelected) return result("blocked", "selection_limit");

@@ -1,0 +1,40 @@
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+  GitNexus Detect Changes (1.6.12)
+{"level":40,"time":1795905553093,"name":"gitnexus","msg":"GitNexus: FTS extension unavailable; continuing without FTS features. load-only policy (no install attempted); LOAD fts failed: Binder exception: Extension: fts is an official extension and has not been installed. You can install it by: install fts."}
+LISTING CAPPED: the changed-symbol list was capped, so it does not name every changed symbol. The counts and risk level still cover all of them.
+
+Changes: 443 files, 11022 symbols
+Affected processes: 675
+Risk level: critical
+
+Changed symbols:
+  Section CHEF — preuves ciblées, réussite explicite et reprise sûre → CHEF_EVIDENCE_SCOPE.md
+  Section Contrat → CHEF_EVIDENCE_SCOPE.md
+  Section Mise en service contrôlée → CHEF_EVIDENCE_SCOPE.md
+  Section Vérifications et portée des résultats → CHEF_EVIDENCE_SCOPE.md
+  Section Limites et suites nécessaires au fonctionnement continu → CHEF_EVIDENCE_SCOPE.md
+  Section IAO — accès aux services et aux sites → WEB_CAPABILITIES.md
+  Section Périmètre de cette proposition → WEB_CAPABILITIES.md
+  Section Existant réutilisé → WEB_CAPABILITIES.md
+  Section Contrat de confiance → WEB_CAPABILITIES.md
+  Section Routes à raccorder → WEB_CAPABILITIES.md
+  Section Choix techniques étudiés → WEB_CAPABILITIES.md
+  Section Adaptation et consommation → WEB_CAPABILITIES.md
+  Section Connexions et secrets → WEB_CAPABILITIES.md
+  Section Validation de ce lot → WEB_CAPABILITIES.md
+  Section Conditions de livraison du mode complet → WEB_CAPABILITIES.md
+... and 11007 more
+
+Affected execution flows:
+  • BuildWorkshopArtifact → Stop (10 steps) — changed: append, requestStop, checkStopped, fail, runChefProcess, buildWorkshopArtifact, readGit, stop, stop, destroyTask
+  • ProjectLoop → Stop (10 steps) — changed: append, requestStop, checkStopped, fail, runChefProcess, captureWorkshopHead, git, projectLoop, assertCleanWorkshop, stop
+  • Run → DestroyTask (10 steps) — changed: run, append, requestStop, checkStopped, fail, runChefProcess, captureWorkshopHead, git, stop, destroyTask
+  • ProjectLoop → GroupState (9 steps) — changed: append, requestStop, checkStopped, groupState, runChefProcess, captureWorkshopHead, git, projectLoop, assertCleanWorkshop
+  • StartCustomAgentScheduler → Query (9 steps) — changed: listKartaEnabledCustomAgents, refreshSafely, startCustomAgentScheduler, refreshSchedules, refreshCustomAgentSchedules, execute, from, query, map
+  • StartCustomAgentScheduler → From (9 steps) — changed: listKartaEnabledCustomAgents, refreshSafely, startCustomAgentScheduler, refreshSchedules, refreshCustomAgentSchedules, execute, from, from, map
+  • StartCustomAgentScheduler → From (9 steps) — changed: listKartaEnabledCustomAgents, refreshSafely, startCustomAgentScheduler, refreshSchedules, refreshCustomAgentSchedules, execute, from, from, map
+  • ProjectLoop → ChefProcessStopUnconfirmedError (8 steps) — changed: ChefProcessStopUnconfirmedError, append, requestStop, runChefProcess, captureWorkshopHead, git, projectLoop, assertCleanWorkshop
+  • ProjectLoop → SignalGroup (8 steps) — changed: append, requestStop, signalGroup, runChefProcess, captureWorkshopHead, git, projectLoop, assertCleanWorkshop
+  • HandleConsultationRequest → Cleanup (5 steps) — changed: handleConsultationRequest, abort, fail, cleanup, readBody
+... and 665 more

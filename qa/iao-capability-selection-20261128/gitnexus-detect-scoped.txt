@@ -1,0 +1,31 @@
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+  GitNexus Detect Changes (1.6.12)
+{"level":40,"time":1795905521768,"name":"gitnexus","msg":"GitNexus: FTS extension unavailable; continuing without FTS features. load-only policy (no install attempted); LOAD fts failed: Binder exception: Extension: fts is an official extension and has not been installed. You can install it by: install fts."}
+Changes: 1 files, 14 symbols
+Affected processes: 6
+Risk level: high
+
+Changed symbols:
+  Function resolveChefCapabilities → src/chef/capability-selection.ts
+  Function evaluate → src/chef/capability-selection.ts
+  Property ok → src/chef/capability-selection.ts
+  Property reason → src/chef/capability-selection.ts
+  Property terminal → src/chef/capability-selection.ts
+  Property ok → src/chef/capability-selection.ts
+  Property reason → src/chef/capability-selection.ts
+  Property terminal → src/chef/capability-selection.ts
+  Property ok → src/chef/capability-selection.ts
+  Function totalCost → src/chef/capability-selection.ts
+  Function coverage → src/chef/capability-selection.ts
+  Property id → src/chef/capability-selection.ts
+  Property kind → src/chef/capability-selection.ts
+  Property version → src/chef/capability-selection.ts
+
+Affected execution flows:
+  • ResolveChefCapabilities → Id (3 steps) — changed: resolveChefCapabilities
+  • ResolveChefCapabilities → ExactKeys (3 steps) — changed: resolveChefCapabilities
+  • ResolveChefCapabilities → Identifiers (3 steps) — changed: resolveChefCapabilities
+  • ResolveChefCapabilities → Trap (4 steps) — changed: resolveChefCapabilities
+  • ResolveChefCapabilities → Trap (4 steps) — changed: resolveChefCapabilities
+  • ResolveChefCapabilities → Trap (4 steps) — changed: resolveChefCapabilities
