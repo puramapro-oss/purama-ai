@@ -69,7 +69,9 @@
     "react-native-webview": "13.15.0",
     "react-native-worklets": "0.5.1",
     "tailwindcss": "^3.4.17",
-    "zustand": "^5.0.12"
+    "zustand": "^5.0.12",
+    "tar": "file:compat/tar",
+    "tar-upstream": "npm:tar@8.0.2"
   },
   "devDependencies": {
     "@types/react": "~19.1.0",
@@ -94,6 +96,7 @@
       "deepmerge": "$deepmerge"
     },
     "minimatch@>=10 <12": "$minimatch",
-    "minimatch@>=9 <10": "11.0.9"
+    "minimatch@>=9 <10": "11.0.9",
+    "tar": "$tar"
   }
 }
