@@ -19,12 +19,12 @@ function prospect(number: number, userId = owner, status = "identified") {
 
 // Only the transport is replaced. Translate the SDK's actual GET query into a
 // read on the fixture database, preserving projection, filters, sort and LIMIT.
-async function readFixture(url: URL) {
+async function readFixture(url: URL, dailyLimit: unknown = 3) {
   const table = url.pathname.split("/").pop();
   const query = url.searchParams;
   if (table === "partner_agent_config") {
     expect(query.get("user_id")).toBe(`eq.${owner}`);
-    return [{ is_active: true, target_niches: ["formation"], daily_outreach_limit: 3 }];
+    return [{ is_active: true, target_niches: ["formation"], daily_outreach_limit: dailyLimit }];
   }
   expect(table).toBe("partner_prospects");
   expect(query.get("select")).toBe("id,name,email,niche,ai_score");
@@ -75,6 +75,60 @@ it("returns the owner's three highest scored identified prospects, resolving tie
     expect(result).toEqual({ targetNiches: ["formation"], dailyOutreachLimit: 3, newProspects: expected });
     expect(requests).toHaveLength(2);
     expect(requests[1].searchParams.get("order")).toBe("ai_score.desc.nullslast,id.asc");
+  } finally {
+    fetch.mockRestore();
+  }
+});
+
+it.each([null, 0, -1])("does not retrieve prospect rows when outreach quota is %s", async dailyLimit => {
+  const requests: URL[] = [];
+  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async input => {
+    const url = new URL(String(input));
+    requests.push(url);
+    if (url.pathname.split("/").pop() === "partner_agent_config") {
+      return Response.json(await readFixture(url, dailyLimit));
+    }
+    // Even a zero quota must not initiate a read of potentially private rows.
+    return Response.json([]);
+  });
+  try {
+    const result = await partnerAgent.buildContext(owner, { type: "manual", source: "test" });
+    expect(requests.map(url => url.pathname.split("/").pop())).toEqual(["partner_agent_config"]);
+    expect(result).toEqual({ targetNiches: ["formation"], dailyOutreachLimit: 0, newProspects: [] });
+  } finally {
+    fetch.mockRestore();
+  }
+});
+
+it("fetches only the configuration columns required for context", async () => {
+  const requests: URL[] = [];
+  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async input => {
+    const url = new URL(String(input));
+    requests.push(url);
+    return Response.json(await readFixture(url));
+  });
+  try {
+    await partnerAgent.buildContext(owner, { type: "manual", source: "test" });
+    expect(requests[0].searchParams.get("select")).toBe("is_active,target_niches,daily_outreach_limit");
+  } finally {
+    fetch.mockRestore();
+  }
+});
+
+it.each(["20", 1.5, 9007199254740992])("rejects malformed quota %s without fetching prospects", async dailyLimit => {
+  const requests: URL[] = [];
+  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async input => {
+    const url = new URL(String(input));
+    requests.push(url);
+    if (url.pathname.split("/").pop() === "partner_agent_config") {
+      return Response.json(await readFixture(url, dailyLimit));
+    }
+    return Response.json([]);
+  });
+  try {
+    await expect(partnerAgent.buildContext(owner, { type: "manual", source: "test" }))
+      .rejects.toThrow("Contexte des partenariats temporairement indisponible");
+    expect(requests.map(url => url.pathname.split("/").pop())).toEqual(["partner_agent_config"]);
   } finally {
     fetch.mockRestore();
   }

@@ -18,13 +18,23 @@ prospection en masse requiert toujours validation humaine en dessous du niveau d
     try {
       const { data: partnerConfig, error: configError } = await supabase
         .from("partner_agent_config")
-        .select("*")
+        .select("is_active, target_niches, daily_outreach_limit")
         .eq("user_id", userId)
         .maybeSingle();
       if (configError) throw new Error("Lecture de la configuration indisponible");
 
       if (!partnerConfig?.is_active) {
         return { newProspects: [], reason: "partner_agent_config inactif ou absent" };
+      }
+
+      // Match the SQL outreach admission rule: a missing or non-positive
+      // daily quota cannot admit outreach. Do not load private prospect rows
+      // just to have the model discover that no outreach is allowed.
+      const configuredLimit = partnerConfig.daily_outreach_limit ?? 0;
+      if (!Number.isSafeInteger(configuredLimit)) throw new Error("Quota de prospection invalide");
+      const dailyOutreachLimit = Math.max(0, configuredLimit);
+      if (dailyOutreachLimit === 0) {
+        return { targetNiches: partnerConfig.target_niches, dailyOutreachLimit, newProspects: [] };
       }
 
       const { data: identifiedProspects, error: prospectsError } = await supabase
@@ -34,12 +44,12 @@ prospection en masse requiert toujours validation humaine en dessous du niveau d
         .eq("status", "identified")
         .order("ai_score", { ascending: false, nullsFirst: false })
         .order("id", { ascending: true })
-        .limit(partnerConfig.daily_outreach_limit ?? 20);
+        .limit(dailyOutreachLimit);
       if (prospectsError) throw new Error("Lecture des prospects indisponible");
 
       return {
         targetNiches: partnerConfig.target_niches,
-        dailyOutreachLimit: partnerConfig.daily_outreach_limit,
+        dailyOutreachLimit,
         newProspects: identifiedProspects ?? [],
       };
     } catch {
