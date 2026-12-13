@@ -4,6 +4,8 @@ import type { ClientOptions } from "@anthropic-ai/sdk";
 export interface LmStudioOptions {
   /** Exact loaded instance id from LM Studio; never a guessed catalog alias. */
   readonly model: string;
+  /** Selects the model inventory dialect of the loopback Messages server. */
+  readonly runtime?: "lmstudio" | "colibri";
   readonly baseURL?: string;
   /** LM Studio token only; cloud credentials are never inherited. */
   readonly apiKey?: string;
@@ -60,7 +62,12 @@ async function readBody(response: Response, signal?: AbortSignal | null): Promis
  * This checks the local server's report, not its honesty or whole-machine egress.
  */
 export function createLmStudioTransport(options: LmStudioOptions) {
-  const origin = localOrigin(options.baseURL ?? "http://127.0.0.1:1234");
+  const runtime = options.runtime;
+  if (runtime !== undefined && runtime !== "lmstudio" && runtime !== "colibri") {
+    throw new Error("Moteur local invalide");
+  }
+  const colibri = runtime === "colibri";
+  const origin = localOrigin(options.baseURL ?? (colibri ? "http://127.0.0.1:8000" : "http://127.0.0.1:1234"));
   const model = options.model;
   if (typeof model !== "string" || model.length < 1 || model.length > 200
     || !/^[A-Za-z0-9]/.test(model) || /[^A-Za-z0-9_.:/@-]/.test(model)) {
@@ -72,7 +79,7 @@ export function createLmStudioTransport(options: LmStudioOptions) {
     throw new Error("Jeton LM Studio invalide");
   }
   const transport = globalThis.fetch.bind(globalThis);
-  const request = async (path: "/api/v1/models" | "/v1/messages", init: RequestInit): Promise<Response> => {
+  const request = async (path: "/api/v1/models" | "/v1/models" | "/v1/messages", init: RequestInit): Promise<Response> => {
     init.signal?.throwIfAborted();
     const safeInit = {
       ...init, redirect: "error" as const, credentials: "omit" as const, cache: "no-store" as const,
@@ -92,11 +99,22 @@ export function createLmStudioTransport(options: LmStudioOptions) {
     if (url !== `${origin}/v1/messages` || init?.method !== "POST") {
       throw new Error("Destination LM Studio refusée");
     }
+    // Recheck the pinned model at the transport boundary, before any prompt leaves KARTA.
+    if (typeof init.body !== "string") throw new Error("Corps de requête locale invalide");
+    let payload: unknown;
+    try { payload = JSON.parse(init.body); } catch { throw new Error("Corps de requête locale invalide"); }
+    if (!record(payload) || !Object.hasOwn(payload, "model") || payload.model !== model) {
+      throw new Error("Modèle de requête locale non qualifié");
+    }
+    // Serialize the parsed value so duplicate JSON keys cannot be interpreted differently by the server.
+    const body = JSON.stringify(payload);
     const headers = new Headers(init.headers);
     headers.delete("authorization");
     headers.delete("cookie");
+    // The HTTP client must recalculate length after JSON normalization.
+    headers.delete("content-length");
     headers.set("x-api-key", token ?? "lm-studio-local");
-    return request("/v1/messages", { ...init, headers });
+    return request("/v1/messages", { ...init, body, headers });
   };
   const clientOptions: Partial<ClientOptions> = {
     baseURL: origin,
@@ -111,12 +129,24 @@ export function createLmStudioTransport(options: LmStudioOptions) {
     if (busyOrigins.has(origin)) throw new Error("Une inférence locale est déjà en cours");
     busyOrigins.add(origin);
     try {
-      const response = await request("/api/v1/models", {
+      if (colibri && needsTools) throw new Error("Outils Colibri non qualifiés pour ce modèle");
+      const response = await request(colibri ? "/v1/models" : "/api/v1/models", {
         method: "GET", signal,
         headers: token ? { authorization: `Bearer ${token}` } : {},
       });
-      if (!response.ok) throw new Error("Inventaire LM Studio indisponible");
+      if (!response.ok) throw new Error("Inventaire local indisponible");
       const value: unknown = await response.json();
+      if (colibri) {
+        const entries = record(value) && value.object === "list" && Array.isArray(value.data) ? value.data : [];
+        const matches = entries.filter((entry: unknown) => record(entry) && entry.id === model);
+        const entry = matches[0];
+        if (matches.length !== 1 || !record(entry) || entry.object !== "model" || entry.owned_by !== "colibri"
+          || !Array.isArray(entry.capabilities) || !entry.capabilities.includes("chat")) {
+          throw new Error("Modèle Colibri absent ou ambigu dans l’inventaire local");
+        }
+        signal.throwIfAborted();
+        return await action();
+      }
       if (!record(value) || !Array.isArray(value.models)) throw new Error("Inventaire LM Studio invalide");
       const matches = value.models.flatMap((entry: unknown) => {
         if (!record(entry) || !Array.isArray(entry.loaded_instances)) return [];
