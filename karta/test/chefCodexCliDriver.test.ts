@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { CodexCliChefDriver } from "../src/chef/codex-cli-driver.js";
 import type { ChefDriverRequest } from "../src/chef/driver.js";
+import { nodeExecutableFixture } from "./nodeExecutableFixture.js";
 import { ASSISTANT_CORE_POLICY, OBSERVED_VERIFICATION_POLICY, WELLBEING_CONVERSATION_POLICY } from "../src/claude/assistant-policy.js";
 
 const directories: string[] = [];
@@ -25,7 +26,7 @@ async function fixture(body: string) {
     "commit", "--allow-empty", "-qm", "fixture"], { cwd, stdio: "pipe" });
   const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf8" }).trim();
   const command = join(directory, "codex-fixture");
-  const script = `#!${process.execPath}
+  const script = nodeExecutableFixture(`
 const fs = require("node:fs");
 const path = require("node:path");
 const args = process.argv.slice(2);
@@ -42,7 +43,7 @@ process.stdin.on("end", () => {
   }));
   ${body}
 });
-`;
+`);
   await writeFile(command, script, { mode: 0o700 });
   await chmod(command, 0o700);
   const request: ChefDriverRequest = {

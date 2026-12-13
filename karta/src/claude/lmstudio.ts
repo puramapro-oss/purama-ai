@@ -62,7 +62,11 @@ async function readBody(response: Response, signal?: AbortSignal | null): Promis
  * This checks the local server's report, not its honesty or whole-machine egress.
  */
 export function createLmStudioTransport(options: LmStudioOptions) {
-  const colibri = options.runtime === "colibri";
+  const runtime = options.runtime;
+  if (runtime !== undefined && runtime !== "lmstudio" && runtime !== "colibri") {
+    throw new Error("Moteur local invalide");
+  }
+  const colibri = runtime === "colibri";
   const origin = localOrigin(options.baseURL ?? (colibri ? "http://127.0.0.1:8000" : "http://127.0.0.1:1234"));
   const model = options.model;
   if (typeof model !== "string" || model.length < 1 || model.length > 200
@@ -95,11 +99,22 @@ export function createLmStudioTransport(options: LmStudioOptions) {
     if (url !== `${origin}/v1/messages` || init?.method !== "POST") {
       throw new Error("Destination LM Studio refusée");
     }
+    // Recheck the pinned model at the transport boundary, before any prompt leaves KARTA.
+    if (typeof init.body !== "string") throw new Error("Corps de requête locale invalide");
+    let payload: unknown;
+    try { payload = JSON.parse(init.body); } catch { throw new Error("Corps de requête locale invalide"); }
+    if (!record(payload) || !Object.hasOwn(payload, "model") || payload.model !== model) {
+      throw new Error("Modèle de requête locale non qualifié");
+    }
+    // Serialize the parsed value so duplicate JSON keys cannot be interpreted differently by the server.
+    const body = JSON.stringify(payload);
     const headers = new Headers(init.headers);
     headers.delete("authorization");
     headers.delete("cookie");
+    // The HTTP client must recalculate length after JSON normalization.
+    headers.delete("content-length");
     headers.set("x-api-key", token ?? "lm-studio-local");
-    return request("/v1/messages", { ...init, headers });
+    return request("/v1/messages", { ...init, body, headers });
   };
   const clientOptions: Partial<ClientOptions> = {
     baseURL: origin,

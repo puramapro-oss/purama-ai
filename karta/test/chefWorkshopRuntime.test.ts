@@ -11,6 +11,7 @@ import {
 } from "../src/chef/workshop-runtime.js";
 import { ChefProcessStopUnconfirmedError } from "../src/chef/process.js";
 import { SupabaseChefControlPlane } from "../src/chef/control-plane.js";
+import { nodeExecutableFixture } from "./nodeExecutableFixture.js";
 import { runChefWorkerCycle, type ChefControlPlane, type ChefRuntimeTask } from "../src/chef/supervisor.js";
 
 const { rpc } = vi.hoisted(() => ({ rpc: vi.fn() }));
@@ -318,12 +319,12 @@ async function repository(auth = true) {
   await exec("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
     "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-qm", "fixture"], { cwd });
   const codex = join(root, "codex");
-  await writeFile(codex, "#!" + process.execPath + "\n" +
+  await writeFile(codex, nodeExecutableFixture(
     "if (process.argv.includes('--version')) { console.log('codex-cli 0.1.0'); }\n" +
     "else if (process.argv.includes('login') && process.argv.includes('status')) {" +
     " if (process.argv.includes('--ignore-user-config')) process.exit(2);" +
     " console.error('private auth detail'); process.exit(" + (auth ? 0 : 1) + "); }\n" +
-    "else { console.error('unexpected model invocation'); process.exit(77); }\n", { mode: 0o700 });
+    "else { console.error('unexpected model invocation'); process.exit(77); }\n"), { mode: 0o700 });
   return { root, cwd, codex, project: project({ workdir: cwd, codexCommand: codex }) };
 }
 
@@ -401,7 +402,7 @@ describe("workshop local preflight", () => {
     const fixture = await repository();
     const local = join(fixture.cwd, "git");
     const marker = join(fixture.root, "untrusted-git-ran");
-    await writeFile(local, "#!" + process.execPath + "\nrequire('node:fs').writeFileSync(" + JSON.stringify(marker) + ", 'bad');\n", { mode: 0o700 });
+    await writeFile(local, nodeExecutableFixture("require('node:fs').writeFileSync(" + JSON.stringify(marker) + ", 'bad');\n"), { mode: 0o700 });
     await exec("git", ["add", "git"], { cwd: fixture.cwd });
     await exec("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
       "-c", "core.hooksPath=/dev/null", "commit", "-qm", "fixture Git"], { cwd: fixture.cwd });
@@ -417,7 +418,7 @@ describe("workshop local preflight", () => {
   it("forbids a mutable CLI stored inside its own worktree", async () => {
     const fixture = await repository();
     const local = join(fixture.cwd, "local-codex");
-    await writeFile(local, "#!" + process.execPath + "\nconsole.log('codex-cli 0.1.0')\n", { mode: 0o700 });
+    await writeFile(local, nodeExecutableFixture("console.log('codex-cli 0.1.0')\n"), { mode: 0o700 });
     await exec("git", ["add", "local-codex"], { cwd: fixture.cwd });
     await exec("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
       "-c", "core.hooksPath=/dev/null", "commit", "-qm", "fixture CLI"], { cwd: fixture.cwd });
