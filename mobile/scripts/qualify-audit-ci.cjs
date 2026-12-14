@@ -47,6 +47,33 @@ function validateRecordedAudit({ lock, snapshot, reportBytes, now }) {
     verification: verifyAuditSnapshot({ lock, snapshot, reportBytes, now }) };
 }
 
+// Log only allowlisted error codes or validated numeric counts. Registry
+// output and process errors may contain private URLs or credentials.
+function describeAuditFailure(response) {
+  if (!response) return 'no process result';
+  const processCodes = new Set(['ETIMEDOUT', 'ENOENT', 'EACCES', 'ENOBUFS', 'ECONNRESET', 'EAGAIN']);
+  if (response.error) return processCodes.has(response.error.code)
+    ? 'process error ' + response.error.code : 'process error';
+  if (response.signal) return 'process terminated';
+  if (!Buffer.isBuffer(response.stdout) || !response.stdout.length) return 'empty report';
+  if (response.stdout.length <= 32 * 1024 * 1024) {
+    try {
+      const report = JSON.parse(response.stdout.toString('utf8'));
+      const counts = report?.metadata?.vulnerabilities;
+      if (counts && [counts.high, counts.critical].every(n => Number.isSafeInteger(n) && n >= 0)
+          && (counts.high > 0 || counts.critical > 0)) {
+        return 'reported high=' + counts.high + ', critical=' + counts.critical;
+      }
+      const code = report?.error?.code;
+      const registryCodes = new Set(['E400', 'E401', 'E403', 'E404', 'E429', 'E500', 'E502', 'E503', 'E504',
+        'EAUDIT', 'ENOAUDIT', 'ELOCKVERIFY', 'EUSAGE', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT',
+        'EAI_AGAIN', 'ENOTFOUND', 'CERT_HAS_EXPIRED', 'SELF_SIGNED_CERT_IN_CHAIN']);
+      if (registryCodes.has(code)) return 'registry error ' + code;
+    } catch { /* malformed or untrusted output: use process status only */ }
+  }
+  return Number.isInteger(response.status) ? 'exit status ' + response.status : 'unknown exit status';
+}
+
 function runRealRegistryAudit(root) {
   return spawnSync('npm', ['audit', '--audit-level=high', '--json'], {
     cwd: root,
@@ -89,7 +116,7 @@ function qualifyAudit({
   const response = runAudit(root);
   if (!response || response.error || response.signal || response.status !== 0
       || !Buffer.isBuffer(response.stdout) || response.stdout.length === 0) {
-    return fail('Live npm registry audit did not complete successfully.');
+    return fail('Live npm registry audit did not complete successfully (' + describeAuditFailure(response) + ').');
   }
   if (sha256(fs.readFileSync(lockPath)) !== sha256(lockBytes)) {
     return fail('The dependency lock changed while the registry audit was running.');

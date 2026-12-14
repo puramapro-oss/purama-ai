@@ -405,3 +405,44 @@ test('switching to the supported raw entry retains the glob abort backport', asy
     assert.equal(readsAfterAbort, 0);
   } finally { fs.rmSync(temp, { recursive: true, force: true }); }
 });
+
+
+test('Expo CLI extracts a local npm template with the repaired tar dependency', { timeout: 10000 }, async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'purama-tar-consumer-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const cliRoot = path.dirname(expoRequire.resolve('@expo/cli/package.json'));
+  const cliNpm = path.join(cliRoot, 'build/src/utils/npm.js');
+  const cliRequire = createRequire(cliNpm);
+  const tar = cliRequire('tar');
+  const payload = path.join(root, 'package');
+  fs.mkdirSync(payload);
+  fs.writeFileSync(path.join(payload, 'sample.txt'), 'PURAMA synthetic template');
+  fs.writeFileSync(path.join(payload, 'gitignore'), 'node_modules');
+  fs.writeFileSync(path.join(payload, 'HelloWorld.txt'), 'renamed');
+  fs.writeFileSync(path.join(payload, 'exclude.txt'), 'excluded');
+  const archive = path.join(root, 'template.tgz');
+  await tar.create({ cwd: root, file: archive, gzip: true }, ['package']);
+  const target = path.join(root, 'target');
+  const { extractLocalNpmTarballAsync } = cliRequire(cliNpm);
+  const digest = await extractLocalNpmTarballAsync(archive, {
+    cwd: target, strip: 1, name: 'Fixture', checksumAlgorithm: 'sha256',
+    filter: name => !name.endsWith('exclude.txt'),
+  });
+  assert.equal(fs.readFileSync(path.join(target, 'sample.txt'), 'utf8'), 'PURAMA synthetic template');
+  assert.equal(fs.readFileSync(path.join(target, '.gitignore'), 'utf8'), 'node_modules');
+  assert.equal(fs.readFileSync(path.join(target, 'Fixture.txt'), 'utf8'), 'renamed');
+  assert.equal(fs.existsSync(path.join(target, 'exclude.txt')), false);
+  assert.equal(digest, require('node:crypto').createHash('sha256').update(fs.readFileSync(archive)).digest('hex'));
+});
+
+
+test('the legacy tar stream rejects malformed input without a hanging pipeline', { timeout: 10000 }, async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'purama-tar-invalid-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const cliRoot = path.dirname(expoRequire.resolve('@expo/cli/package.json'));
+  const cliRequire = createRequire(path.join(cliRoot, 'build/src/utils/npm.js'));
+  const tar = cliRequire('tar');
+  const { pipeline } = require('node:stream/promises');
+  const { Readable } = require('node:stream');
+  await assert.rejects(pipeline(Readable.from([Buffer.from('not an archive')]), tar.extract({ cwd: root, strict: true })));
+});

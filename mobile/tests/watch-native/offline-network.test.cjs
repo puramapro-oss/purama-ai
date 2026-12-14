@@ -33,11 +33,18 @@ const activeDump = offlineDump
 const ready = { airplane: '1\n', wifi: '0\n', data: '0\n', dump: offlineDump };
 
 const fakeAdb = `#!/usr/bin/env python3
-import json,os,pathlib,sys,time
+import json,os,pathlib,signal,sys,time
 p=pathlib.Path(os.environ['ANDROID_NETWORK_TEST_PLAN'])
 plan=json.loads(p.read_text())
 state_path=p.with_name('state.json')
 state=json.loads(state_path.read_text()) if state_path.exists() else {'index':0,'calls':[]}
+# A timed-out fake ADB must leave its last published journal intact.
+def publish_state(interrupt=False):
+ temporary=state_path.with_name(state_path.name+'.'+str(os.getpid())+'.tmp')
+ with temporary.open('w') as stream:
+  if interrupt:os.kill(os.getpid(),signal.SIGTERM)
+  json.dump(state,stream)
+ temporary.replace(state_path)
 args=sys.argv[1:]
 serial=None
 if args[:1]==['-s']:
@@ -50,8 +57,8 @@ if args[:4]==['shell','settings','get','global'] and len(args)==5:
 elif args==['shell','dumpsys','connectivity']:
  key='dump';state['index']+=1
 else:
- state_path.write_text(json.dumps(state));sys.stderr.write('Unexpected ADB call');sys.exit(99)
-state_path.write_text(json.dumps(state))
+ publish_state();sys.stderr.write('Unexpected ADB call');sys.exit(99)
+publish_state(frame.get('interruptStateWriteAt')==key)
 if frame.get('delayAt')==key:time.sleep(frame.get('delaySeconds',2))
 if frame.get('failAt')==key:
  sys.stderr.write('injected ADB failure');sys.exit(7)
@@ -69,6 +76,7 @@ function execute(frames, options = {}) {
     fs.writeFileSync(path.join(bin, 'adb'), fakeAdb, { mode: 0o700 });
     const plan = path.join(root, 'plan.json');
     fs.writeFileSync(plan, JSON.stringify({ frames }));
+    fs.writeFileSync(path.join(root, 'state.json'), JSON.stringify({ index: 0, calls: [] }));
     const artifacts = path.join(root, 'artifacts');
     const phase = options.phase || 'before-restart';
     const result = spawnSync('python3', [helper, '--artifact-dir', artifacts,
@@ -98,6 +106,20 @@ function execute(frames, options = {}) {
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+}
+
+for (const [command, journaledCalls] of [['airplane', 0], ['dump', 3]]) {
+  test('fake ADB journal remains valid after SIGTERM at ' + command, () => {
+    const { exit, receipt, calls } = execute([{ ...ready, interruptStateWriteAt: command }]);
+    assert.equal(exit, 23);
+    assert.equal(receipt.status, 'FAIL');
+    assert.equal(receipt.reason, 'adb_observation_failed');
+    assert.equal(receipt.stableObservations, 0);
+    assert.equal(receipt.observations.length, 1);
+    const name = command === 'airplane' ? 'airplane-mode' : 'connectivity-offline';
+    assert.equal(receipt.observations[0].commands[name].exitCode, -os.constants.signals.SIGTERM);
+    assert.equal(calls.length, journaledCalls, 'Only completed journal publications may be visible');
+  });
 }
 
 test('requires three stable offline observations and ignores historical CONNECTED text', () => {

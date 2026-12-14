@@ -1,24 +1,22 @@
 {
   "schemaVersion": 1,
-  "capturedAt": "2026-12-01T21:19:35.258Z",
+  "capturedAt": "2026-12-04T17:36:56Z",
   "maximumAgeHours": 24,
-  "reportSha256": "4d0bac41e0a63520bbf55fca7aaa52e88e305183e32775b139ee2312bbc7d919",
-  "registryMultisetSha256": "3897e0975fc829dd8d4519834490e50d3d8dac9c17d64a21954ac704e318df54",
-  "registryPackageInstances": 885,
+  "reportSha256": "ddef4b15e3a49f1c4e437f09e68becd59b4f10b2693ec4b58e57dd5b59b6b87c",
+  "registryMultisetSha256": "75850def67e0ba098981f989b80118bb51d6255804aad9edc36f12c63dc389bc",
+  "registryPackageInstances": 881,
   "source": {
     "command": [
       "npm",
       "audit",
       "--audit-level=high",
-      "--json",
-      "--fetch-retries=0",
-      "--fetch-timeout=30000",
-      "--registry=https://registry.npmjs.org"
+      "--json"
     ],
-    "receiptSha256": "2c7c1952399d1decb2512595e36a6414ae891c4a94f0ec81bfbceec2b75a1234",
+    "registry": "https://registry.npmjs.org/",
+    "receiptSha256": "dd9eeda3fa483c03ff34b3767760fd86044e33c5d44286da072d873bc6a87e0b",
     "exitCode": 0
   },
-  "status": "Audit du registre npm effectué sur le graphe verrouillé. Durée de validité de 24 heures.",
+  "status": "Audit npm réel du graphe candidat, validité 24 heures.",
   "remainingAdvisories": [],
-  "scopeLimit": "Registry package versions, URLs and integrity values only. Local adapter code and real consumers have separate regression checks. Native execution, signing and store admission require their own qualification."
+  "scopeLimit": "Registry versions, URLs and integrity values only. Local adapter consumer regression tests are separate. Native execution, signing and store admission require further qualification."
 }
