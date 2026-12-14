@@ -61,4 +61,22 @@ describe("CHEF cost governor", () => {
       estimatedCostMicrosByTier: { ...costs, max: -1 },
     })).toThrow();
   });
+
+  it.each([
+    { risk: "unknown" },
+    { risk: null },
+    { risk: "Critical" },
+    { complexity: "unknown" },
+    { complexity: null },
+    { architecture: "false" },
+    { securitySensitive: 0 },
+    { independentReview: null },
+    { failureCount: Number.MAX_SAFE_INTEGER + 1 },
+  ])("refuse les paramètres de routage non canoniques: %j", (invalid) => {
+    const input = {
+      risk: "low", complexity: "trivial", failureCount: 0,
+      estimatedCostMicrosByTier: costs, ...invalid,
+    } as Parameters<typeof routeChefModel>[0];
+    expect(() => routeChefModel(input)).toThrow(/invalide/);
+  });
 });

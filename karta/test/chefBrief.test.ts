@@ -111,4 +111,20 @@ describe("canonical CHEF briefs", () => {
     trimmedReqDup.requirements.push({ ...trimmedReqDup.requirements[0], key: " R2 " });
     expect(() => validateChefBrief(trimmedReqDup)).toThrow(/Requirement dupliquée/);
   });
+
+  it.each([" ", "\t", "\n"])("refuse un cycle avec des espaces autour des dépendances (%j)", (ws) => {
+    const value = base();
+    value.tasks.find(t => t.key === "T1")!.dependsOn = [ws + "T2" + ws];
+    value.tasks.find(t => t.key === "T2")!.dependsOn = [ws + "T1" + ws];
+    expect(() => validateChefBrief(value)).toThrow(/Cycle/);
+  });
+
+  it.each([" ", "\t", "\n"])("normalise les références avant le hash et la transmission RPC (%j)", (ws) => {
+    const value = base();
+    value.tasks.find(t => t.key === "T2")!.dependsOn = [ws + "T1" + ws];
+    value.tasks.find(t => t.key === "T1")!.requirementKeys = [ws + "R1" + ws];
+    value.tasks.find(t => t.key === "T1")!.verificationProfiles = [ws + "default" + ws];
+    expect(normalizeChefBrief(value)).toEqual(normalizeChefBrief(base()));
+    expect(hashChefBrief(value)).toBe(hashChefBrief(base()));
+  });
 });

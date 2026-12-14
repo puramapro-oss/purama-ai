@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "observedCompletedAt": "2026-12-04T17:36:56Z",
+  "command": [
+    "npm",
+    "audit",
+    "--audit-level=high",
+    "--json"
+  ],
+  "registry": "https://registry.npmjs.org/",
+  "cwd": "mobile",
+  "exitCode": 0,
+  "node": "v24.22.1",
+  "npm": "11.19.1",
+  "reportSha256": "ddef4b15e3a49f1c4e437f09e68becd59b4f10b2693ec4b58e57dd5b59b6b87c",
+  "lockSha256": "7fa22cfd91e7d0cc9f7d7ca2054d466f9db4da518895b3415b5856fd4e79f183",
+  "scope": "Real registry audit of installed isolated Expo SDK 54 graph with tar 8.0.2 compatibility bridge; install scripts disabled."
+}

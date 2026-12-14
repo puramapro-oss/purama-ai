@@ -13,6 +13,7 @@ import {
 } from '@/hooks/useKartaEmployees';
 import { getKartaRunStatus } from '@/lib/karta-run-status';
 import { formatRelative } from '@/lib/utils';
+import { marketingBriefSources, readMarketingBrief, toggleMarketingBriefSource } from '../../../karta/src/lib/marketing-brief-sources';
 
 interface PendingDelivery {
   action: 'submit-brief' | 'retry-brief';
@@ -125,8 +126,10 @@ function BriefMissionSession({ ownerId, agentType, agentName, onOpenChange, isEn
   const recovered = pending && (statusQuery.data ?? listedMissions.find(mission => mission.submissionId === pending.submissionId));
   const hasPendingSlot = missions.some(mission => mission.state === 'pending');
   const text = frozenBrief ?? draft.trim();
+  const marketing = agentType === 'maitre-des-publicites' ? readMarketingBrief(frozenBrief ?? draft) : null;
   const invalidCharacter = text.includes('\0');
-  const invalidText = !text || invalidCharacter || text.length > BRIEF_MAX_LENGTH || new TextEncoder().encode(text).length > 32000;
+  const invalidText = !text || (marketing !== null && !marketing.body.trim()) || invalidCharacter
+    || text.length > BRIEF_MAX_LENGTH || new TextEncoder().encode(text).length > 32000;
 
   useEffect(() => {
     alive.current = true;
@@ -281,6 +284,24 @@ function BriefMissionSession({ ownerId, agentType, agentName, onOpenChange, isEn
         </p>
 
         <form onSubmit={submit} className="space-y-3">
+          {marketing && <fieldset className="space-y-1.5"
+            disabled={mutation.isPending || frozenBrief !== null || hasConflict || pending?.action === 'retry-brief'}>
+            <legend className="text-sm font-medium">Sources à partager avec IAO pour cette mission</legend>
+            <div className="flex flex-wrap gap-2">
+              {marketingBriefSources.map(source => {
+                const selected = marketing.sources.includes(source);
+                const next = toggleMarketingBriefSource(draft, source);
+                return <Button key={source} type="button" size="sm" variant={selected ? 'secondary' : 'outline'}
+                  aria-pressed={selected} disabled={!selected && next.length > BRIEF_MAX_LENGTH}
+                  onClick={() => setDraft(next)}>
+                  {{ posthog: 'Entonnoir PostHog', composio: 'Applications Composio', notion: 'Brief Notion' }[source]}
+                </Button>;
+              })}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Les sources nécessitent une connexion configurée pour ton compte. En les sélectionnant, tu demandes une synthèse dans PURAMA et par e-mail.
+            </p>
+          </fieldset>}
           <div className="space-y-1.5">
             <Label htmlFor={`brief-${agentType}`}>Ta consigne</Label>
             <Textarea id={`brief-${agentType}`} value={frozenBrief ?? draft}
