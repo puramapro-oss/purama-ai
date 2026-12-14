@@ -265,12 +265,7 @@ export function Hero() {
 
       {/* Hero content */}
       <div className="relative z-10 flex flex-col items-center justify-center min-h-[100svh] px-6 sm:px-8 pt-32 pb-24 sm:pt-36 sm:pb-32">
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.8, delay: 0.25 }}
-          className="text-center max-w-4xl mx-auto w-full"
-        >
+        <div className="text-center max-w-4xl mx-auto w-full">
           {/* Eyebrow pill */}
           <motion.div
             initial={{ opacity: 0, scale: 0.96 }}
@@ -286,23 +281,13 @@ export function Hero() {
 
           {/* Headline — clean iOS display */}
           <h1 className="font-orbitron font-black leading-[0.92] tracking-[-0.02em] mb-6 sm:mb-8 text-[clamp(2.5rem,9vw,6rem)]">
-            <motion.span
-              className="block text-foreground"
-              initial={{ opacity: 0, y: 14 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.7, delay: 0.5 }}
-            >
-              Tes agents IA
-            </motion.span>
-            <motion.span
+            <span className="block text-foreground">Tes agents IA</span>
+            <span
               className="block gradient-text"
-              initial={{ opacity: 0, y: 14 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.7, delay: 0.65 }}
               style={{ textShadow: reduceMotion ? undefined : '0 0 80px rgba(124,58,237,0.3)' }}
             >
               travaillent pour toi
-            </motion.span>
+            </span>
           </h1>
 
           {/* Subtitle */}
@@ -336,7 +321,7 @@ export function Hero() {
               </button>
             </a>
           </motion.div>
-        </motion.div>
+        </div>
 
         {/* Agents grid — iOS-style glass cards */}
         <motion.div

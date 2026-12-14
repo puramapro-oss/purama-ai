@@ -1,5 +1,8 @@
 project_id = "ylkkmvihffblfhsvabqa"
 
+[auth]
+minimum_password_length = 8
+
 [functions.stripe-webhook]
 verify_jwt = false
 

@@ -46,8 +46,8 @@ export default function ResetPassword() {
       return;
     }
 
-    if (password.length < 6) {
-      toast.error('Le mot de passe doit contenir au moins 6 caractères');
+    if (password.length < 8) {
+      toast.error('Le mot de passe doit contenir au moins 8 caractères');
       return;
     }
 
@@ -137,7 +137,7 @@ export default function ResetPassword() {
                 </div>
                 <h1 className="text-2xl font-bold gradient-text-cyan-purple mb-2">Nouveau mot de passe</h1>
                 <p className="text-muted-foreground">
-                  Choisissez un nouveau mot de passe sécurisé
+                  Choisissez un mot de passe d’au moins 8 caractères.
                 </p>
               </div>
 
@@ -154,7 +154,7 @@ export default function ResetPassword() {
                       onChange={(e) => setPassword(e.target.value)}
                       className="pl-10 h-12 bg-secondary border-border text-foreground placeholder:text-muted-foreground"
                       required
-                      minLength={6}
+                      minLength={8}
                     />
                   </div>
                 </div>
@@ -171,7 +171,7 @@ export default function ResetPassword() {
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       className="pl-10 h-12 bg-secondary border-border text-foreground placeholder:text-muted-foreground"
                       required
-                      minLength={6}
+                      minLength={8}
                     />
                   </div>
                 </div>
