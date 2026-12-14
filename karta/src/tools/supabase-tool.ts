@@ -31,7 +31,7 @@ export const supabaseUpsertTool: ToolDefinition<{ table: string; row: Record<str
     type: "object",
     properties: {
       table: { type: "string", enum: [...ALLOWED_TABLES] },
-      row: { type: "object", additionalProperties: true },
+      row: { type: "object", properties: {}, additionalProperties: true },
     },
     required: ["table", "row"],
     additionalProperties: false,
@@ -65,7 +65,7 @@ export const supabaseSelectTool: ToolDefinition<{ table: string; filters?: Recor
     type: "object",
     properties: {
       table: { type: "string", enum: [...ALLOWED_TABLES] },
-      filters: { type: "object", additionalProperties: true },
+      filters: { type: "object", properties: {}, additionalProperties: true },
       limit: { type: "integer", minimum: 1, maximum: 100 },
     },
     required: ["table"],

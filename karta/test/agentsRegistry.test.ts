@@ -21,7 +21,14 @@ vi.mock("../src/db/supabase.js", () => ({
   },
 }));
 
+// Registry imports include brief submission; static lookup must not open Redis
+// or enqueue a job. Custom authority remains covered by customAuthorization.
+vi.mock("../src/queue/queues.js", () => ({
+  enqueueAgentCycle: () => { throw new Error("Unexpected queue use in static registry test"); },
+}));
+
 const { listActiveUserIds, AGENT_REGISTRY } = await import("../src/agents/index.js");
+const { resolveAgentDefinition } = await import("../src/engine/resolveDefinition.js");
 
 describe("listActiveUserIds", () => {
   it("interroge la table de config dédiée pour un agent cœur (compta)", async () => {
@@ -51,5 +58,25 @@ describe("AGENT_REGISTRY", () => {
       expect(def.systemPrompt.length, `${type} systemPrompt`).toBeGreaterThan(20);
       expect(def.tools.length, `${type} tools`).toBeGreaterThan(0);
     }
+  });
+});
+
+// Receive the existing resolver regression in the canonical registry suite.
+describe("resolveAgentDefinition static registry boundary", () => {
+  it.each(["constructor", "__proto__", "toString", "hasOwnProperty", "unknown"])(
+    "rejects an inherited or unknown static agent: %s", async agentType => {
+      fromCalls.length = 0;
+      // Exercise invalid runtime input without widening the product type.
+      await expect(resolveAgentDefinition(
+        agentType as Parameters<typeof resolveAgentDefinition>[0], "u1",
+      )).rejects.toThrow(`Agent statique inconnu: ${agentType}`);
+      expect(fromCalls).toEqual([]);
+    },
+  );
+
+  it("preserves a registered static definition without an authority lookup", async () => {
+    fromCalls.length = 0;
+    expect(await resolveAgentDefinition("compta", "u1")).toBe(AGENT_REGISTRY.compta);
+    expect(fromCalls).toEqual([]);
   });
 });
