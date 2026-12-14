@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useParams, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
@@ -26,83 +26,156 @@ import {
 } from '@/components/ui/select';
 import { toast } from 'sonner';
 import { useAuth } from '@/hooks/useAuth';
+import { createRequestScope } from '@/lib/request-scope';
+import { useRequestScope, useScopedState } from '@/hooks/useRequestScope';
 import {
   getAgent, updateAgent, deleteAgent,
   chatWithAgent, listChatMessages,
   listRuns, newSessionId,
   CATEGORIES, MODELS, TOOL_OPTIONS, SCHEDULE_PRESETS,
   type CreatorAgent, type CreatorAgentChatMessage, type CreatorAgentRun,
-  type AgentModel, type AgentCategory,
+  type AgentModel, type AgentCategory, type CreatorExecutionPreferences,
 } from '@/lib/creator-agent';
 import {
   useCustomAgentKartaState, useUpdateCustomAgentKartaState,
   useCustomAgentKartaRuns, useTriggerCustomAgent, useCustomAgentPendingActions,
 } from '@/hooks/useCreatorAgentKarta';
 import { PendingActionsList } from '@/components/karta/PendingActionsList';
+import { PrivateToolResults } from '@/components/karta/PrivateToolResults';
 
 export default function CreatorAgentDetail() {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
+  const userId = user?.id ?? null;
+  const resourceKey = JSON.stringify([userId, id]);
+  const captureResource = useRequestScope(resourceKey);
+  const [requests] = useState(createRequestScope);
   const nav = useNavigate();
-  const [agent, setAgent] = useState<CreatorAgent | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [agent, setAgent] = useScopedState<CreatorAgent | null>(resourceKey, null);
+  const [loading, setLoading] = useScopedState(resourceKey, true);
+  const [loadError, setLoadError] = useScopedState<string | null>(resourceKey, null);
+  const [loadVersion, setLoadVersion] = useScopedState(resourceKey, 0);
   const voice = useVoice();
-  const [voiceModeOpen, setVoiceModeOpen] = useState(false);
 
   // Chat
-  const [sessionId, setSessionId] = useState<string>('');
-  const [messages, setMessages] = useState<CreatorAgentChatMessage[]>([]);
-  const [chatInput, setChatInput] = useState('');
-  const [sending, setSending] = useState(false);
+  const [sessionId, setSessionId] = useScopedState<string>(resourceKey, '');
+  const conversationKey = JSON.stringify([userId, id, sessionId]);
+  const captureConversation = useRequestScope(conversationKey);
+  const [messages, setMessages] = useScopedState<CreatorAgentChatMessage[]>(conversationKey, []);
+  const [chatInput, setChatInput] = useScopedState(conversationKey, '');
+  const [sending, setSending] = useScopedState(conversationKey, false);
+  const [voiceModeOpen, setVoiceModeOpen] = useScopedState(conversationKey, false);
+  const [toolResultIds, setToolResultIds] = useScopedState<string[]>(conversationKey, []);
+  const [activeTab, setActiveTab] = useScopedState(conversationKey, 'chat');
+  const focusComposer = useRef<(() => boolean) | null>(null);
+  const focusChatInput = useCallback((node: HTMLTextAreaElement | null) => {
+    if (!node || !focusComposer.current) return;
+    const isCurrent = focusComposer.current;
+    focusComposer.current = null;
+    if (isCurrent()) node.focus();
+  }, []);
+  useLayoutEffect(() => {
+    setToolResultIds([]);
+    setActiveTab('chat');
+    focusComposer.current = null;
+  }, [conversationKey, setToolResultIds, setActiveTab]);
+  const { cancelRecording, stopSpeaking } = voice;
+  useLayoutEffect(() => () => {
+    cancelRecording();
+    stopSpeaking();
+  }, [conversationKey, cancelRecording, stopSpeaking]);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   // Runs
-  const [runs, setRuns] = useState<CreatorAgentRun[]>([]);
+  const [runs, setRuns] = useScopedState<CreatorAgentRun[]>(resourceKey, []);
 
   // Settings
-  const [saving, setSaving] = useState(false);
+  const [saving, setSaving] = useScopedState(resourceKey, false);
 
   // Exécution réelle (KARTA)
   const { data: kartaState, isError: kartaStateError } = useCustomAgentKartaState(id);
   const updateKartaState = useUpdateCustomAgentKartaState(id);
   const { data: kartaRuns = [] } = useCustomAgentKartaRuns(id, 20);
-  const triggerKarta = useTriggerCustomAgent();
+  const triggerKarta = useTriggerCustomAgent(id, sessionId);
   const { data: pendingActions = [] } = useCustomAgentPendingActions(id);
 
-  useEffect(() => {
-    if (!id) return;
-    (async () => {
+  useLayoutEffect(() => {
+    setAgent(null);
+    setSessionId('');
+    setRuns([]);
+    setSaving(false);
+    setLoadError(null);
+    setLoading(Boolean(id && userId));
+    if (!id || !userId) return;
+    const request = requests.begin('agent');
+    if (!request) return;
+    void (async () => {
       try {
         const a = await getAgent(id);
+        if (!request.current()) return;
+        if (!a) {
+          setLoadError('Cet agent est introuvable ou inaccessible.');
+          return;
+        }
+        if (a.id !== id) throw new Error('Agent indisponible');
         setAgent(a);
         setSessionId(newSessionId());
-      } catch (e) {
-        toast.error('Erreur', { description: e instanceof Error ? e.message : String(e) });
+      } catch {
+        if (request.current()) setLoadError('Impossible de charger cet agent. Réessaie dans quelques instants.');
       } finally {
-        setLoading(false);
+        if (request.finish()) setLoading(false);
       }
     })();
-  }, [id]);
+    return () => requests.invalidate();
+  }, [id, userId, loadVersion, requests, setAgent, setSessionId, setRuns, setSaving, setLoadError, setLoading]);
+
+  const loadedAgentId = agent?.id;
+  useLayoutEffect(() => {
+    if (!userId || !id || loadedAgentId !== id || !sessionId) return;
+    const request = requests.begin('messages');
+    if (!request) return;
+    listChatMessages(id, sessionId)
+      .then(next => { if (request.current()) setMessages(next); })
+      .catch(() => {})
+      .finally(() => request.finish());
+    return () => {
+      requests.cancel('messages');
+      requests.cancel('send');
+    };
+  }, [id, userId, loadedAgentId, sessionId, requests, setMessages]);
 
   useEffect(() => {
-    if (!id || !sessionId) return;
-    listChatMessages(id, sessionId).then(setMessages).catch(() => {});
-  }, [id, sessionId]);
-
-  useEffect(() => {
-    if (!user || !id) return;
-    listRuns(user.id, { agent_id: id, limit: 50 }).then(setRuns).catch(() => {});
-  }, [user?.id, id]);
+    if (!userId || !id) return;
+    const request = requests.begin('runs');
+    if (!request) return;
+    listRuns(userId, { agent_id: id, limit: 50 })
+      .then(next => { if (request.current()) setRuns(next); })
+      .catch(() => {})
+      .finally(() => request.finish());
+    return () => requests.cancel('runs');
+  }, [userId, id, loadVersion, requests, setRuns]);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages]);
 
-  const submitMessage = async (msg: string): Promise<string | null> => {
-    if (!msg.trim() || !id || !user) return null;
+  const submitMessage = async (msg: string, signal?: AbortSignal): Promise<string | null> => {
+    const isCurrent = captureConversation();
+    if (!msg.trim() || !id || !userId || !sessionId || agent?.id !== id || agent.user_id !== userId || !isCurrent() || signal?.aborted) return null;
+    const request = requests.begin('send');
+    if (!request) return null;
+    const attachedResultIds = [...toolResultIds];
+    requests.cancel('messages');
+    const cancel = () => {
+      if (!request.current() || !isCurrent()) return;
+      requests.cancel('send');
+      setSending(false);
+    };
+    signal?.addEventListener('abort', cancel, { once: true });
+    setSending(true);
     const tempUser: CreatorAgentChatMessage = {
       id: 'tmp-' + Date.now(),
-      user_id: user.id,
+      user_id: userId,
       agent_id: id,
       session_id: sessionId,
       role: 'user',
@@ -112,44 +185,81 @@ export default function CreatorAgentDetail() {
     };
     setMessages(prev => [...prev, tempUser]);
     try {
-      const res = await chatWithAgent(id, sessionId, msg);
+      const res = attachedResultIds.length > 0
+        ? await chatWithAgent(id, sessionId, msg, request.signal, attachedResultIds)
+        : await chatWithAgent(id, sessionId, msg, request.signal);
+      if (!request.current() || !isCurrent()) return null;
       setMessages(prev => [...prev, { ...tempUser, id: 'tmp-asst-' + Date.now(), role: 'assistant', content: res.reply, tokens: res.tokens }]);
+      if (attachedResultIds.length > 0) {
+        setToolResultIds(previous => previous.filter(resultId => !attachedResultIds.includes(resultId)));
+      }
       return res.reply;
     } catch (e) {
+      if (!request.current() || !isCurrent()) return null;
       toast.error('Erreur', { description: e instanceof Error ? e.message : String(e) });
       setMessages(prev => prev.filter(m => m.id !== tempUser.id));
       return null;
+    } finally {
+      signal?.removeEventListener('abort', cancel);
+      if (request.finish() && isCurrent()) setSending(false);
     }
+  };
+
+  const toggleToolResult = (resultId: string) => {
+    if (sending || !captureConversation()()) return;
+    setToolResultIds(previous => previous.includes(resultId)
+      ? previous.filter(selectedId => selectedId !== resultId)
+      : previous.length < 3 ? [...previous, resultId] : previous);
+  };
+
+  const removeToolResult = (resultId: string) => {
+    if (!captureConversation()()) return;
+    setToolResultIds(previous => previous.filter(selectedId => selectedId !== resultId));
+  };
+
+  const useSelectedResults = () => {
+    const isCurrent = captureConversation();
+    if (sending || !toolResultIds.length || !isCurrent()) return;
+    focusComposer.current = isCurrent;
+    setActiveTab('chat');
   };
 
   const handleSendChat = async () => {
     if (!chatInput.trim() || sending) return;
     const msg = chatInput.trim();
     setChatInput('');
-    setSending(true);
-    try { await submitMessage(msg); } finally { setSending(false); }
+    await submitMessage(msg);
   };
 
   const handleSave = async () => {
-    if (!agent) return;
+    const isCurrent = captureResource();
+    if (!agent || agent.id !== id || agent.user_id !== userId || !isCurrent()) return;
+    const request = requests.begin('save');
+    if (!request) return;
     setSaving(true);
     try {
       const updated = await updateAgent(agent.id, agent);
-      setAgent(updated);
+      if (!request.current()) return;
+      // Preserve edits made while the save was in flight.
+      setAgent(current => current === agent ? updated : current);
       toast.success('✅ Enregistré');
     } catch (e) {
-      toast.error('Erreur', { description: e instanceof Error ? e.message : String(e) });
-    } finally { setSaving(false); }
+      if (request.current()) toast.error('Erreur', { description: e instanceof Error ? e.message : String(e) });
+    } finally { if (request.finish()) setSaving(false); }
   };
 
   const handleTriggerNow = async () => {
-    if (!id) return;
+    const isCurrent = captureConversation();
+    if (!id || agent?.id !== id || agent.user_id !== userId || !isCurrent()) return;
+    const request = requests.begin('trigger');
+    if (!request) return;
     try {
       await triggerKarta.mutateAsync(id);
+      if (!request.current() || !isCurrent()) return;
       toast.success('Agent déclenché', { description: 'Regarde son activité ci-dessous dans quelques secondes.' });
     } catch (e) {
-      toast.error('Erreur', { description: e instanceof Error ? e.message : String(e) });
-    }
+      if (request.current() && isCurrent()) toast.error('Erreur', { description: e instanceof Error ? e.message : String(e) });
+    } finally { request.finish(); }
   };
 
   const toggleTool = (toolValue: string) => {
@@ -162,23 +272,37 @@ export default function CreatorAgentDetail() {
   };
 
   const handleDelete = async () => {
-    if (!agent) return;
+    const isCurrent = captureResource();
+    if (!agent || agent.id !== id || agent.user_id !== userId || !isCurrent()) return;
     if (!confirm(`Supprimer "${agent.name}" et tout son historique ?`)) return;
+    const request = requests.begin('delete');
+    if (!request) return;
     try {
       await deleteAgent(agent.id);
+      if (!request.current()) return;
       toast.success('Supprimé');
       nav('/dashboard/creator-agent');
     } catch (e) {
-      toast.error('Erreur', { description: e instanceof Error ? e.message : String(e) });
-    }
+      if (request.current()) toast.error('Erreur', { description: e instanceof Error ? e.message : String(e) });
+    } finally { request.finish(); }
   };
 
-  if (loading || !agent) {
+  if (loading) {
     return <div className="flex justify-center py-20"><Loader2 className="w-8 h-8 animate-spin text-accent-purple" /></div>;
+  }
+  if (loadError || !agent) {
+    return <div className="space-y-4 py-20 text-center" role="alert">
+      <p>{loadError ?? 'Cet agent est introuvable ou inaccessible.'}</p>
+      <Button onClick={() => setLoadVersion(value => value + 1)}>Réessayer</Button>
+      <div><Link to="/dashboard/creator-agent" className="text-sm underline">Retour aux agents</Link></div>
+    </div>;
   }
 
   // Templates aren't owned by the user → read-only mode
-  const isReadOnly = agent.user_id !== user?.id;
+  const isReadOnly = agent.user_id !== userId;
+  const executionPreferences = agent.execution_preferences === undefined
+    ? { reflection: 'auto' as const, speed: 'standard' as const }
+    : agent.execution_preferences;
 
   return (
     <div className="space-y-6 max-w-5xl mx-auto pb-12">
@@ -214,7 +338,7 @@ export default function CreatorAgentDetail() {
         </Card>
       )}
 
-      <Tabs defaultValue="chat">
+      <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
           <TabsTrigger value="chat"><MessageSquare className="w-4 h-4 mr-2" /> Chat</TabsTrigger>
           <TabsTrigger value="runs"><Activity className="w-4 h-4 mr-2" /> Runs ({runs.length})</TabsTrigger>
@@ -269,6 +393,19 @@ export default function CreatorAgentDetail() {
               )}
             </div>
             <div className="border-t border-border p-3">
+              {toolResultIds.length > 0 ? <div className="mb-3 rounded-md border border-border p-2 text-sm">
+                <p role="status" aria-live="polite">
+                  {toolResultIds.length} résultat{toolResultIds.length > 1 ? 's' : ''} privé{toolResultIds.length > 1 ? 's' : ''} {toolResultIds.length > 1 ? 'seront joints' : 'sera joint'} à ta prochaine question.
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <Button type="button" variant="outline" size="sm" disabled={sending} onClick={() => setActiveTab('runs')}>
+                    Modifier la sélection
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" disabled={sending} onClick={() => setToolResultIds([])}>
+                    Tout retirer
+                  </Button>
+                </div>
+              </div> : null}
               <div className="mb-2 flex justify-end">
                 <Button
                   type="button"
@@ -288,6 +425,8 @@ export default function CreatorAgentDetail() {
                   disabled={sending || isReadOnly}
                 />
                 <Textarea
+                  ref={focusChatInput}
+                  aria-label={`Question pour ${agent.name}`}
                   value={chatInput}
                   onChange={e => setChatInput(e.target.value)}
                   onKeyDown={e => {
@@ -301,8 +440,8 @@ export default function CreatorAgentDetail() {
                   className="resize-none"
                   disabled={sending || isReadOnly}
                 />
-                <Button onClick={handleSendChat} disabled={sending || !chatInput.trim() || isReadOnly} className="self-end">
-                  <Send className="w-4 h-4" />
+                <Button type="button" aria-label="Envoyer la question" onClick={handleSendChat} disabled={sending || !chatInput.trim() || isReadOnly} className="self-end">
+                  <Send aria-hidden="true" className="w-4 h-4" />
                 </Button>
               </div>
             </div>
@@ -310,7 +449,14 @@ export default function CreatorAgentDetail() {
         </TabsContent>
 
         {/* RUNS */}
-        <TabsContent value="runs">
+        <TabsContent value="runs" className="space-y-4">
+          {!isReadOnly && userId && id && sessionId ? <Card className="bg-card border-border">
+            <CardContent className="p-5">
+              <PrivateToolResults ownerId={userId} agentId={id} sessionId={sessionId}
+                selectedIds={toolResultIds} onToggle={toggleToolResult} onRemove={removeToolResult}
+                onUseResults={useSelectedResults} disabled={sending} />
+            </CardContent>
+          </Card> : null}
           <Card className="bg-card border-border">
             <CardContent className="p-5">
               {runs.length === 0 ? (
@@ -402,6 +548,44 @@ export default function CreatorAgentDetail() {
               </div>
 
               <div className="pt-3 border-t border-border space-y-4">
+                <div>
+                  <p className="text-sm font-medium text-foreground">Réglages d’exécution des tâches</p>
+                  <p id="agent-execution-help" className="text-[11px] text-muted-foreground mt-1">
+                    Ces réglages s’appliquent aux tâches de cet agent. La disponibilité des niveaux de réflexion dépend du modèle configuré.
+                    Une vitesse plus élevée réduit le temps accordé à une réponse du modèle, sans garantir un délai ni réduire le niveau de réflexion choisi.
+                  </p>
+                  <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <Label htmlFor="agent-reflection" className="text-xs">Réflexion</Label>
+                      <Select value={executionPreferences.reflection} disabled={isReadOnly}
+                        onValueChange={(reflection: CreatorExecutionPreferences['reflection']) => setAgent({
+                          ...agent, execution_preferences: { ...executionPreferences, reflection },
+                        })}>
+                        <SelectTrigger id="agent-reflection" aria-describedby="agent-execution-help" className="mt-1.5"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="auto">Automatique (standard)</SelectItem>
+                          <SelectItem value="standard">Standard</SelectItem>
+                          <SelectItem value="deep">Approfondie</SelectItem>
+                          <SelectItem value="maximum">Maximale</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div>
+                      <Label htmlFor="agent-execution-speed" className="text-xs">Vitesse</Label>
+                      <Select value={executionPreferences.speed} disabled={isReadOnly}
+                        onValueChange={(speed: CreatorExecutionPreferences['speed']) => setAgent({
+                          ...agent, execution_preferences: { ...executionPreferences, speed },
+                        })}>
+                        <SelectTrigger id="agent-execution-speed" aria-describedby="agent-execution-help" className="mt-1.5"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="standard">Standard</SelectItem>
+                          <SelectItem value="fast">Rapide</SelectItem>
+                          <SelectItem value="ultra_fast">Ultra rapide</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                </div>
                 <div className="flex items-center justify-between">
                   <div>
                     <p className="text-sm font-medium text-foreground flex items-center gap-2">
@@ -637,7 +821,7 @@ export default function CreatorAgentDetail() {
         agentName={agent.name}
         agentEmoji={agent.emoji}
         agentColor="#8B5CF6"
-        onSend={async (text) => submitMessage(text)}
+        onSend={submitMessage}
       />
     </div>
   );

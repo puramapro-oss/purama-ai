@@ -12,8 +12,19 @@ export const ChatMessageSchema = z.object({
   })).max(20).optional(),
 });
 
+export const AgentChatMessageSchema = ChatMessageSchema.extend({
+  agent_type: ChatMessageSchema.shape.agent_type.default("email"),
+  partner_prospect_id: z.string().uuid().toLowerCase().optional(),
+}).refine(body => body.partner_prospect_id === undefined || body.agent_type === "partner", {
+  message: "Un dossier partenaire ne peut être utilisé que par le chat partenaire.",
+});
+
 // Custom-agent chat always needs an agent identifier; universal chat may use agent_type.
-export const CreatorChatMessageSchema = ChatMessageSchema.required({ agent_id: true });
+export const CreatorChatMessageSchema = ChatMessageSchema.required({ agent_id: true }).extend({
+  tool_result_ids: z.array(z.string().uuid().toLowerCase()).max(3)
+    .refine(ids => new Set(ids).size === ids.length, "Les résultats sélectionnés doivent être distincts.")
+    .optional(),
+});
 
 export const AgentRunSchema = z.object({
   agent_id: z.string().uuid(),
@@ -55,9 +66,42 @@ export const KARTA_ACTION_AGENT_TYPES = [
   "reservation-intelligente",
 ] as const;
 
-export const KartaTriggerSchema = z.object({
-  agentType: z.enum(KARTA_ACTION_AGENT_TYPES),
-});
+export const KARTA_BRIEF_AGENT_TYPES = [
+  "campagnes-par-courriel",
+  "pro-de-la-sensibilisation-au-froid",
+  "newsletter-genie",
+  "maitre-des-publicites",
+  "planificateur-d-appels",
+  "reservation-intelligente",
+] as const;
+
+const kartaRequestId = z.string().uuid().toLowerCase();
+const kartaBriefAgent = z.enum(KARTA_BRIEF_AGENT_TYPES);
+const kartaBrief = z.string().trim().min(1).max(8000).refine(
+  (value) => value.length <= 8000 && new TextEncoder().encode(value).byteLength <= 32000,
+  "La consigne est trop volumineuse",
+);
+
+// The authenticated account and execution identity are server-owned. Strict
+// variants prevent accidental forwarding of userId, executionKey or tool data.
+export const KartaTriggerSchema = z.union([
+  z.object({
+    agentType: z.enum(KARTA_ACTION_AGENT_TYPES),
+    requestId: kartaRequestId.optional(),
+  }).strict(),
+  z.object({
+    action: z.literal("submit-brief"), agentType: kartaBriefAgent,
+    submissionId: kartaRequestId, requestId: kartaRequestId, brief: kartaBrief,
+  }).strict(),
+  z.object({
+    action: z.literal("retry-brief"), agentType: kartaBriefAgent,
+    submissionId: kartaRequestId, requestId: kartaRequestId,
+  }).strict(),
+  z.object({ action: z.literal("list-briefs"), agentType: kartaBriefAgent }).strict(),
+  z.object({
+    action: z.literal("brief-status"), agentType: kartaBriefAgent, submissionId: kartaRequestId,
+  }).strict(),
+]);
 
 // Helper
 export function validateBody<T>(

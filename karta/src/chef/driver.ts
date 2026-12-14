@@ -1,6 +1,11 @@
-import { spawn } from "node:child_process";
+import { runChefProcess, ChefProcessStopUnconfirmedError } from "./process.js";
 import { realpathSync } from "node:fs";
 import { isAbsolute, relative } from "node:path";
+import type { ChefCapabilitySelection } from "./capability-selection.js";
+import {
+  prepareChefCapabilities, hasChefCapabilityReceipt, bindChefCapabilityPlan,
+  type ChefCapabilityPlan, type ChefCapabilityRuntime,
+} from "./capability-runtime.js";
 
 export type ChefDriverProvider = "codex" | "claude" | "glm";
 export type ChefDriverStatus = "completed" | "blocked_human" | "blocked_external" | "failed";
@@ -20,6 +25,9 @@ export interface ChefDriverRequest {
   baseSha?: string;
   accessMode: "read" | "write";
   allowedPaths: string[];
+  capabilitySelection?: ChefCapabilitySelection;
+  /** Canonical mission owner; required for capability-enabled tasks only. */
+  userId?: string;
 }
 
 export interface ChefDriverUsage {
@@ -37,6 +45,7 @@ export interface ChefDriverResponse {
   outputSha?: string;
   usage?: ChefDriverUsage;
   metadata?: Record<string, unknown>;
+  capabilityReceipt?: { selectionHash: string; appliedIds: string[] };
 }
 
 export interface ChefWorkerDriver {
@@ -53,6 +62,7 @@ export interface ProcessChefDriverOptions {
   maxOutputBytes?: number;
   envAllowList?: string[];
   env?: Record<string, string>;
+  capabilityRuntime?: ChefCapabilityRuntime;
 }
 
 const SHA = /^[0-9a-f]{40,64}$/i;
@@ -142,7 +152,6 @@ export class ProcessChefDriver implements ChefWorkerDriver {
   }
 
   async run(request: ChefDriverRequest, signal?: AbortSignal): Promise<ChefDriverResponse> {
-    if (signal?.aborted) throw new Error("Worker CHEF annulé");
     if (request.provider !== this.provider) throw new Error("Provider du driver incohérent");
     const cwd = assertAllowedCwd(request.cwd, this.options.allowedRoots);
     if (!Number.isSafeInteger(request.fencingToken) || request.fencingToken < 0) throw new Error("fencingToken invalide");
@@ -159,6 +168,39 @@ export class ProcessChefDriver implements ChefWorkerDriver {
       throw new Error("allowedPaths requis pour un worker write");
     }
 
+    let capabilityPlan: ChefCapabilityPlan | undefined;
+    let capabilitySelection: ChefCapabilitySelection | undefined;
+    if (request.capabilitySelection !== undefined) {
+      const prepared = await prepareChefCapabilities(request.capabilitySelection, {
+        userId: request.userId ?? "", missionId: request.missionId, taskId: request.taskId, briefHash: request.briefHash,
+      }, this.options.capabilityRuntime, signal);
+      if (signal?.aborted) throw new Error("Worker CHEF annulé");
+      if (!prepared.ready) {
+        // No model or coding process has started. Settle known-zero usage and
+        // block durably instead of retrying indefinitely or silently dropping choices.
+        return {
+          schemaVersion: 1, status: "blocked_external",
+          summary: `Sélection des capacités indisponible : ${prepared.reason}`,
+          usage: { inputTokens: 0, outputTokens: 0, costMicros: 0 },
+          metadata: { capabilitySelection: { state: "blocked", reason: prepared.reason } },
+        };
+      }
+      capabilityPlan = bindChefCapabilityPlan(prepared.plan, {
+        workerId: request.workerId, attempt: request.attempt, fencingToken: request.fencingToken,
+      });
+      capabilitySelection = prepared.selection;
+    }
+    // Build the transport from known fields. A caller cannot inject an approved
+    // plan or trusted catalogue via additional JSON properties on the request.
+    const payload = {
+      schemaVersion: request.schemaVersion, missionId: request.missionId, taskId: request.taskId,
+      workerId: request.workerId, provider: request.provider, fencingToken: request.fencingToken,
+      attempt: request.attempt, briefHash: request.briefHash, instructions: request.instructions,
+      cwd, branch: request.branch, baseSha: request.baseSha,
+      accessMode: request.accessMode, allowedPaths: request.allowedPaths,
+      ...(capabilityPlan ? { userId: request.userId, capabilitySelection, capabilityPlan } : {}),
+    };
+
     const env = minimalEnv(
       this.options.envAllowList ?? ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "TERM"],
       {
@@ -169,103 +211,62 @@ export class ProcessChefDriver implements ChefWorkerDriver {
       }
     );
 
-    const response = await new Promise<ChefDriverResponse>((resolvePromise, rejectPromise) => {
-      const child = spawn(this.options.command, this.options.args ?? [], {
-        cwd,
-        env,
-        shell: false,
-        stdio: ["pipe", "pipe", "pipe"],
-      });
-
-      let stdout = "";
-      let stderr = "";
-      let settled = false;
-      let killedForOutput = false;
-
-      const finishReject = (error: Error) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        rejectPromise(error);
-      };
-      const finishResolve = (value: ChefDriverResponse) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        resolvePromise(value);
-      };
-      const terminate = () => {
-        if (!child.killed) child.kill("SIGTERM");
-        setTimeout(() => {
-          if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-        }, 2_000).unref();
-      };
-      const append = (current: string, chunk: Buffer, label: string) => {
-        const next = current + chunk.toString("utf8");
-        if (Buffer.byteLength(next, "utf8") > this.options.maxOutputBytes) {
-          killedForOutput = true;
-          terminate();
-          throw new Error(`Sortie ${label} du worker trop volumineuse`);
-        }
-        return next;
-      };
-
-      child.stdout.on("data", (chunk: Buffer) => {
-        try { stdout = append(stdout, chunk, "stdout"); } catch (error) { finishReject(error as Error); }
-      });
-      child.stderr.on("data", (chunk: Buffer) => {
-        try { stderr = append(stderr, chunk, "stderr"); } catch (error) { finishReject(error as Error); }
-      });
-
-      const timeout = setTimeout(() => {
-        terminate();
-        finishReject(new Error("Worker CHEF expiré"));
-      }, this.options.timeoutMs);
-      timeout.unref();
-
-      const onAbort = () => {
-        terminate();
-        finishReject(new Error("Worker CHEF annulé"));
-      };
-      const cleanup = () => {
-        clearTimeout(timeout);
-        signal?.removeEventListener("abort", onAbort);
-      };
-
-      child.on("error", (error) => finishReject(error));
-      child.on("close", (code, signalName) => {
-        if (settled || killedForOutput) return;
-        if (signal?.aborted) {
-          finishReject(new Error("Worker CHEF annulé"));
-          return;
-        }
-        if (code !== 0) {
-          finishReject(new Error(`Worker CHEF échoué (code=${code ?? "null"}, signal=${signalName ?? "none"})`));
-          return;
-        }
-        const lines = stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-        let parsed: unknown;
-        for (let index = lines.length - 1; index >= 0; index--) {
-          try { parsed = JSON.parse(lines[index]); break; } catch { /* logs autorisés avant le JSON final */ }
-        }
-        if (parsed === undefined) {
-          finishReject(new Error("Worker CHEF terminé sans réponse JSON valide"));
-          return;
-        }
-        try { finishResolve(validateDriverResponse(parsed)); } catch (error) { finishReject(error as Error); }
-      });
-
-      child.stdin.on("error", (error) => finishReject(error));
-      signal?.addEventListener("abort", onAbort, { once: true });
-      if (signal?.aborted) {
-        onAbort();
-        return;
-      }
-      child.stdin.end(JSON.stringify(request) + "\n");
+    const uncertainCapabilityExecution = (): ChefDriverResponse => ({
+      schemaVersion: 1, status: "blocked_external",
+      summary: "Exécution interrompue sans reçu fiable ; effets et consommation à rapprocher avant reprise.",
+      metadata: { capabilitySelection: { state: "unconfirmed", selectionHash: capabilityPlan?.selectionHash } },
     });
-    // Cancellation can arrive after the child promise settles, before this
+    let result;
+    try { result = await runChefProcess({
+      command: this.options.command,
+      args: this.options.args,
+      cwd,
+      env,
+      input: JSON.stringify(payload) + "\n",
+      signal,
+      timeoutMs: this.options.timeoutMs,
+      maxOutputBytes: this.options.maxOutputBytes,
+      label: "worker CHEF",
+      abortMessage: "Worker CHEF annulé",
+      timeoutMessage: "Worker CHEF expiré",
+    }); } catch (error) {
+      if (error instanceof ChefProcessStopUnconfirmedError) throw error;
+      if (capabilityPlan) return uncertainCapabilityExecution();
+      throw error;
+    }
+    // Cancellation can arrive after the process promise settles, before this
     // async method resumes. A late response must not restore a cancelled run.
-    if (signal?.aborted) throw new Error("Worker CHEF annulé");
+    if (signal?.aborted) {
+      if (capabilityPlan) return uncertainCapabilityExecution();
+      throw new Error("Worker CHEF annulé");
+    }
+    if (result.exitCode !== 0) {
+      if (capabilityPlan) return uncertainCapabilityExecution();
+      throw new Error(`Worker CHEF échoué (code=${result.exitCode ?? "null"}, signal=${result.signal ?? "none"})`);
+    }
+    const lines = result.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    let parsed: unknown;
+    for (let index = lines.length - 1; index >= 0; index--) {
+      try { parsed = JSON.parse(lines[index]); break; } catch { /* logs autorisés avant le JSON final */ }
+    }
+    if (parsed === undefined) {
+      if (capabilityPlan) return uncertainCapabilityExecution();
+      throw new Error("Worker CHEF terminé sans réponse JSON valide");
+    }
+    let response: ChefDriverResponse;
+    try { response = validateDriverResponse(parsed); } catch (error) {
+      if (capabilityPlan) return uncertainCapabilityExecution();
+      throw error;
+    }
+    if (capabilityPlan && (response.status === "failed" || !hasChefCapabilityReceipt(response.capabilityReceipt, capabilityPlan))) {
+      // The process may have acted: preserve actual/unknown usage and stop for
+      // reconciliation. Do not automatically repeat the execution.
+      return {
+        ...response, status: "blocked_external",
+        summary: "L’adaptateur n’a pas confirmé les capacités appliquées ; résultat à rapprocher avant reprise.",
+        metadata: { capabilitySelection: { state: "unconfirmed", selectionHash: capabilityPlan.selectionHash } },
+      };
+    }
     return response;
   }
 }

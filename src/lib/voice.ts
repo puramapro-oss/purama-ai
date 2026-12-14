@@ -64,14 +64,31 @@ export async function getVoiceSettings(userId: string): Promise<VoiceSettings> {
 }
 
 export async function saveVoiceSettings(userId: string, patch: Partial<VoiceSettings>): Promise<VoiceSettings> {
-  const current = await getVoiceSettings(userId);
-  const next = { ...current, ...patch, user_id: userId, updated_at: new Date().toISOString() };
-  const { data, error } = await sb()
+  // Never write a previously read snapshot: another window may have changed
+  // unrelated settings, including its choice to disable voice.
+  const changes = { ...patch, user_id: userId, updated_at: new Date().toISOString() };
+  const updateExisting = () => sb()
     .from('voice_settings')
-    .upsert(next, { onConflict: 'user_id' })
+    .update(changes)
+    .eq('user_id', userId)
     .select()
-    .single();
-  if (error) throw error;
+    .maybeSingle();
+  const result = await updateExisting();
+  if (result.error) throw result.error;
+  let data = result.data;
+  if (!data) {
+    // Preserve the client defaults and the requested choices on first creation.
+    // A competing creation must never reset an existing row to these defaults.
+    const { error } = await sb().from('voice_settings').upsert(
+      { ...DEFAULT_VOICE_SETTINGS, ...changes },
+      { onConflict: 'user_id', ignoreDuplicates: true },
+    );
+    if (error) throw error;
+    const saved = await updateExisting();
+    if (saved.error) throw saved.error;
+    data = saved.data;
+  }
+  if (!data) throw new Error('Voice settings could not be saved.');
   return {
     user_id: data.user_id,
     provider: data.provider,
@@ -97,11 +114,15 @@ async function blobToBase64(blob: Blob): Promise<string> {
   return btoa(binary);
 }
 
-export async function transcribeAudio(blob: Blob, language = 'fr'): Promise<string> {
+export async function transcribeAudio(blob: Blob, language = 'fr', signal?: AbortSignal): Promise<string> {
+  signal?.throwIfAborted();
   const base64 = await blobToBase64(blob);
+  signal?.throwIfAborted();
   const { data, error } = await supabase.functions.invoke('voice-transcribe', {
     body: { audio: base64, mime: blob.type || 'audio/webm', lang: language },
+    signal,
   });
+  signal?.throwIfAborted();
   if (error) throw error;
   const result = data as { text?: string; error?: string };
   if (result.error) throw new Error(result.error);
@@ -114,7 +135,9 @@ export async function transcribeAudio(blob: Blob, language = 'fr'): Promise<stri
 export async function synthesizeSpeech(
   text: string,
   settings: Pick<VoiceSettings, 'provider' | 'voice_id' | 'speed'>,
+  signal?: AbortSignal,
 ): Promise<Blob | null> {
+  signal?.throwIfAborted();
   // Strip markdown for cleaner narration
   const clean = text
     .replace(/```[\s\S]*?```/g, '')
@@ -127,11 +150,13 @@ export async function synthesizeSpeech(
 
   try {
     const { data: sessionData } = await supabase.auth.getSession();
+    signal?.throwIfAborted();
     const token = sessionData.session?.access_token;
     if (!token) return null;
     const url = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/voice-tts`;
     const r = await fetch(url, {
       method: 'POST',
+      signal,
       headers: {
         Authorization: `Bearer ${token}`,
         apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string,
@@ -144,9 +169,13 @@ export async function synthesizeSpeech(
         speed: settings.speed,
       }),
     });
+    signal?.throwIfAborted();
     if (!r.ok) return null;
-    return await r.blob();
+    const blob = await r.blob();
+    signal?.throwIfAborted();
+    return blob;
   } catch {
+    signal?.throwIfAborted();
     return null;
   }
 }

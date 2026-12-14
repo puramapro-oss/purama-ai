@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
-import { spawn } from "node:child_process";
+import { runChefProcess } from "./process.js";
 import { assertAllowedCwd } from "./driver.js";
+import { chefObservationPassed, hashChefArtifact, normalizeChefObservationProfile, parseChefObservationReport,
+  type ChefArtifactObservation, type ChefObservationProfile } from "./observations.js";
 
 export type ChefEvidenceKind = "test" | "build" | "typecheck" | "lint" | "security" | "review" | "receipt" | "runtime" | "other";
 
@@ -15,6 +17,8 @@ export interface ChefVerificationProfile {
   maxOutputBytes?: number;
   envAllowList?: string[];
   env?: Record<string, string>;
+  /** Opt-in independent observation of the final artifact; stdout must follow the versioned report contract. */
+  observation?: ChefObservationProfile;
 }
 
 export interface ChefVerificationEvidence {
@@ -77,6 +81,7 @@ export class CommandChefVerifier implements ChefVerifier {
       this.profiles.set(profile.name, {
         ...profile,
         requirementKeys: normalizeChefRequirementKeys(profile.requirementKeys),
+        ...(profile.observation === undefined ? {} : { observation: normalizeChefObservationProfile(profile.observation) }),
       });
     }
   }
@@ -88,96 +93,92 @@ export class CommandChefVerifier implements ChefVerifier {
     if (new Set(profileNames).size !== profileNames.length) return { ok: false, evidence: [], error: "Profil de vérification dupliqué" };
 
     const evidence: ChefVerificationEvidence[] = [];
+    let error: string | undefined;
     for (const name of profileNames) {
-      if (signal?.aborted) throw new Error("Vérification CHEF annulée");
       const profile = this.profiles.get(name);
-      if (!profile) return { ok: false, evidence, error: `Profil inconnu: ${name}` };
+      if (!profile) { error = `Profil inconnu: ${name}`; break; }
       const result = await this.runProfile(cwd, profile, signal);
-      // Recheck after every async boundary, including the final profile.
       if (signal?.aborted) throw new Error("Vérification CHEF annulée");
       evidence.push(result);
       if (!result.payload.ok) {
-        return { ok: false, evidence, error: `Vérification échouée: ${name}` };
+        error = `Vérification échouée: ${name}`;
+        break;
       }
     }
-    return { ok: true, evidence };
+    // A later build/check can rewrite an ignored export without changing Git.
+    // Invalidate every affected observation before persisting any positive proof.
+    for (const result of evidence) {
+      const profile = this.profiles.get(result.payload.profile)!;
+      if (!profile.observation || !result.payload.observation) continue;
+      const observation = result.payload.observation as ChefArtifactObservation;
+      try {
+        if (await hashChefArtifact(cwd, profile.observation, signal) !== observation.artifactSha256) {
+          throw new Error("artifact_changed");
+        }
+      } catch {
+        if (signal?.aborted) throw new Error("Vérification CHEF annulée");
+        result.payload.ok = false;
+        result.payload.observationError = "artifact_changed_after_observation";
+        error = `Artefact modifié après observation: ${profile.name}`;
+      }
+    }
+    if (signal?.aborted) throw new Error("Vérification CHEF annulée");
+    return error ? { ok: false, evidence, error } : { ok: true, evidence };
   }
 
   private async runProfile(cwd: string, profile: ChefVerificationProfile, signal?: AbortSignal): Promise<ChefVerificationEvidence> {
-    if (signal?.aborted) throw new Error(`Vérification annulée: ${profile.name}`);
     const maxOutput = profile.maxOutputBytes ?? 2 * 1024 * 1024;
     const timeoutMs = profile.timeoutMs ?? 20 * 60 * 1000;
 
-    return await new Promise<ChefVerificationEvidence>((resolvePromise, rejectPromise) => {
-      const child = spawn(profile.command, profile.args ?? [], {
-        cwd,
-        shell: false,
-        stdio: ["ignore", "pipe", "pipe"],
-        env: safeEnv(profile.envAllowList ?? ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "TERM"], profile.env ?? {}),
-      });
-      let output = "";
-      let settled = false;
-      const terminate = () => {
-        if (!child.killed) child.kill("SIGTERM");
-        setTimeout(() => {
-          if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-        }, 2_000).unref();
-      };
-      const append = (chunk: Buffer) => {
-        output += chunk.toString("utf8");
-        if (Buffer.byteLength(output, "utf8") > maxOutput) {
-          terminate();
-          throw new Error(`Sortie de vérification trop volumineuse: ${profile.name}`);
-        }
-      };
-      const fail = (error: Error) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        rejectPromise(error);
-      };
-      const timer = setTimeout(() => {
-        terminate();
-        fail(new Error(`Vérification expirée: ${profile.name}`));
-      }, timeoutMs);
-      timer.unref();
-      const onAbort = () => {
-        terminate();
-        fail(new Error(`Vérification annulée: ${profile.name}`));
-      };
-      const cleanup = () => {
-        clearTimeout(timer);
-        signal?.removeEventListener("abort", onAbort);
-      };
-
-      child.stdout.on("data", (chunk: Buffer) => { try { append(chunk); } catch (e) { fail(e as Error); } });
-      child.stderr.on("data", (chunk: Buffer) => { try { append(chunk); } catch (e) { fail(e as Error); } });
-      child.on("error", fail);
-      child.on("close", (code, signalName) => {
-        if (settled) return;
-        if (signal?.aborted) {
-          fail(new Error(`Vérification annulée: ${profile.name}`));
-          return;
-        }
-        settled = true;
-        cleanup();
-        const ok = code === 0;
-        const digest = createHash("sha256").update(output).digest("hex");
-        resolvePromise({
-          kind: profile.kind,
-          sha256: digest,
+    let artifactBefore: string | undefined;
+    if (profile.observation) {
+      try { artifactBefore = await hashChefArtifact(cwd, profile.observation, signal); }
+      catch {
+        if (signal?.aborted) throw new Error("Vérification CHEF annulée");
+        return { kind: profile.kind, sha256: createHash("sha256").update("artifact_unavailable").digest("hex"),
           requirementKeys: [...(profile.requirementKeys ?? [])],
-          payload: {
-            profile: profile.name,
-            ok,
-            exitCode: code,
-            signal: signalName,
-            outputBytes: Buffer.byteLength(output, "utf8"),
-          },
-        });
-      });
-      signal?.addEventListener("abort", onAbort, { once: true });
-      if (signal?.aborted) onAbort();
+          payload: { profile: profile.name, ok: false, exitCode: null, outputBytes: 0, observationError: "artifact_unavailable" } };
+      }
+    }
+
+    const result = await runChefProcess({
+      command: profile.command,
+      args: profile.args,
+      cwd,
+      env: safeEnv(profile.envAllowList ?? ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "TERM"], profile.env ?? {}),
+      signal,
+      timeoutMs,
+      maxOutputBytes: maxOutput,
+      label: `vérification ${profile.name}`,
+      abortMessage: `Vérification annulée: ${profile.name}`,
+      timeoutMessage: `Vérification expirée: ${profile.name}`,
     });
+    let observation: ChefArtifactObservation | undefined;
+    let observationError: string | undefined;
+    if (profile.observation) {
+      try {
+        const artifactAfter = await hashChefArtifact(cwd, profile.observation, signal);
+        if (artifactAfter !== artifactBefore) throw new Error("artifact_changed");
+        observation = parseChefObservationReport(result.stdout, profile.observation, artifactAfter);
+      } catch {
+        if (signal?.aborted) throw new Error("Vérification CHEF annulée");
+        observationError = "observation_invalid_or_artifact_changed";
+      }
+    }
+    const observedOk = !profile.observation || (!!observation && chefObservationPassed(observation, profile.observation));
+    return {
+      kind: profile.kind,
+      sha256: createHash("sha256").update(result.output).digest("hex"),
+      requirementKeys: [...(profile.requirementKeys ?? [])],
+      payload: {
+        profile: profile.name,
+        ok: result.exitCode === 0 && observedOk && !observationError,
+        exitCode: result.exitCode,
+        signal: result.signal,
+        outputBytes: result.output.length,
+        ...(observation ? { observation } : {}),
+        ...(observationError ? { observationError } : {}),
+      },
+    };
   }
 }

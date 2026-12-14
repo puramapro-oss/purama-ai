@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "capturedAt": "2026-12-04T17:36:56Z",
+  "maximumAgeHours": 24,
+  "reportSha256": "ddef4b15e3a49f1c4e437f09e68becd59b4f10b2693ec4b58e57dd5b59b6b87c",
+  "registryMultisetSha256": "75850def67e0ba098981f989b80118bb51d6255804aad9edc36f12c63dc389bc",
+  "registryPackageInstances": 881,
+  "source": {
+    "command": [
+      "npm",
+      "audit",
+      "--audit-level=high",
+      "--json"
+    ],
+    "registry": "https://registry.npmjs.org/",
+    "receiptSha256": "dd9eeda3fa483c03ff34b3767760fd86044e33c5d44286da072d873bc6a87e0b",
+    "exitCode": 0
+  },
+  "status": "Audit npm réel du graphe candidat, validité 24 heures.",
+  "remainingAdvisories": [],
+  "scopeLimit": "Registry versions, URLs and integrity values only. Local adapter consumer regression tests are separate. Native execution, signing and store admission require further qualification."
+}

@@ -1,8 +1,9 @@
+import { buildAssistantSystemPrompt } from "../_shared/assistant-policy.ts";
 // Creator Agent — One-shot run (manual trigger or n8n cron)
 // POST { agent_id, input, trigger?: "manual"|"cron"|"webhook"|"api" }
 // If called by service-role: bypass user check (used by n8n scheduler).
 // If called by user JWT: must own the agent.
-import { createClient } from "npm:@supabase/supabase-js@2.91.0";
+import { createClient } from "npm:@supabase/supabase-js@2.119.2";
 import { AgentRunSchema, validateBody } from "../_shared/validation.ts";
 import { rateLimit } from "../_shared/rate-limit.ts";
 import { json } from "../_shared/response.ts";
@@ -112,7 +113,7 @@ Deno.serve(async (req) => {
           model: agent.model,
           max_tokens: agent.max_tokens,
           temperature: Number(agent.temperature),
-          system: agent.system_prompt,
+          system: buildAssistantSystemPrompt(agent.system_prompt, "task"),
           messages: [{ role: "user", content: inputText || "Démarre." }],
         }),
       });

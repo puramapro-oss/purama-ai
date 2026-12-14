@@ -2,6 +2,8 @@ import { ProcessChefDriver, type ChefDriverProvider } from "./driver.js";
 import { SupabaseChefControlPlane } from "./control-plane.js";
 import { runChefWorkerCycle } from "./supervisor.js";
 import { CommandChefVerifier, type ChefVerificationProfile } from "./verifier.js";
+import { ChefProcessStopUnconfirmedError } from "./process.js";
+import { createFileChefCapabilityResolver, resolveTrustedChefCapabilityContextPath, type ChefCapabilityRuntime } from "./capability-runtime.js";
 
 function required(name: string): string {
   const value = process.env[name];
@@ -60,6 +62,19 @@ async function main(): Promise<void> {
     ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "TERM"]
   );
 
+  let capabilityRuntime: ChefCapabilityRuntime | undefined;
+  const capabilityContextFile = process.env.CHEF_CAPABILITY_CONTEXTS_FILE;
+  if (capabilityContextFile) {
+    if (process.env.CHEF_DRIVER_CAPABILITY_PROTOCOL !== "1") {
+      throw new Error("Adaptateur CHEF non qualifié pour le protocole de capacités 1");
+    }
+    const trustedContextFile = resolveTrustedChefCapabilityContextPath(capabilityContextFile, allowedRoots);
+    capabilityRuntime = {
+      adapterProtocol: 1,
+      resolveContext: createFileChefCapabilityResolver(trustedContextFile),
+    };
+  }
+
   const control = new SupabaseChefControlPlane({
     repo,
     defaultCwd,
@@ -77,6 +92,7 @@ async function main(): Promise<void> {
     timeoutMs: positiveInt("CHEF_DRIVER_TIMEOUT_MS", 60 * 60 * 1000, 1_000, 24 * 60 * 60 * 1000),
     maxOutputBytes: positiveInt("CHEF_MAX_DRIVER_OUTPUT_BYTES", 2 * 1024 * 1024, 1_024, 16 * 1024 * 1024),
     envAllowList,
+    capabilityRuntime,
   });
   const verifier = new CommandChefVerifier(verificationProfiles, allowedRoots);
 
@@ -99,8 +115,15 @@ async function main(): Promise<void> {
           provider: selectedProvider,
           model: process.env.CHEF_MODEL,
           leaseSeconds,
+          signal: abort.signal,
         });
         consecutiveInfraFailures = 0;
+
+        if (result.state === "blocked_external" && "haltWorker" in result && result.haltWorker) {
+          console.error(`[chef-worker] arrêt non confirmé, intervention requise: ${result.error}`);
+          process.exitCode = 3;
+          break;
+        }
 
         if (result.state === "failed") {
           process.exitCode = 2;
@@ -112,6 +135,13 @@ async function main(): Promise<void> {
           await sleep(idleMs, abort.signal);
         }
       } catch (error) {
+        if (error instanceof ChefProcessStopUnconfirmedError) {
+          // This includes failure to persist the block after the claim was lost.
+          // A generic infrastructure retry would restart work while a process may survive.
+          console.error(`[chef-worker] arrêt non confirmé, intervention requise: ${error.message}`);
+          process.exitCode = 3;
+          break;
+        }
         if (abort.signal.aborted) break;
         consecutiveInfraFailures += 1;
         const message = error instanceof Error ? error.message : "erreur runtime inconnue";

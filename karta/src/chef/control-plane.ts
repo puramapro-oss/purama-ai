@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { supabase } from "../db/supabase.js";
 import type { ChefDriverProvider } from "./driver.js";
+import { ChefProcessStopUnconfirmedError } from "./process.js";
 import type { ChefClaimUsage, ChefControlPlane, ChefEvidenceClaim, ChefRuntimeTask } from "./supervisor.js";
 import { normalizeChefRequirementKeys, type ChefVerificationEvidence } from "./verifier.js";
+import { normalizeChefCapabilitySelection } from "./capability-selection.js";
+import { CHEF_VERIFICATION_FEEDBACK_PROFILE, verificationFeedbackFromRow, type ChefVerificationFeedback } from "./verification-feedback.js";
 
 export interface SupabaseChefControlPlaneOptions {
   repo: string;
@@ -40,6 +43,19 @@ export class SupabaseChefControlPlane implements ChefControlPlane {
     if (options.defaultVerificationProfiles.length === 0) throw new Error("Profils de vérification par défaut requis");
   }
 
+  async loadVerificationFeedback(task: ChefRuntimeTask): Promise<ChefVerificationFeedback | null> {
+    if (task.attempt <= 1 || task.capabilitySelection) return null;
+    const result = await supabase.from("chef_evidence")
+      .select("task_id,attempt,fencing_token,worker_id,sha256,payload")
+      .eq("task_id", task.id).eq("attempt", task.attempt - 1).eq("kind", "other")
+      .is("requirement_id", null).eq("payload->>profile", CHEF_VERIFICATION_FEEDBACK_PROFILE)
+      .order("created_at", { ascending: false }).limit(2);
+    assertRpc(result.error, "chef_verification_feedback");
+    if (!result.data?.length) return null;
+    if (result.data.length !== 1) throw new Error("Retour de vérification ambigu");
+    return verificationFeedbackFromRow(result.data[0], task);
+  }
+
   async housekeeping(missionId: string): Promise<void> {
     const stale = await supabase.rpc("chef_mark_stale_workers", {
       p_stale_seconds: this.options.staleWorkerSeconds ?? 120,
@@ -47,6 +63,9 @@ export class SupabaseChefControlPlane implements ChefControlPlane {
     assertRpc(stale.error, "chef_mark_stale_workers");
 
     const requeue = await supabase.rpc("chef_requeue_expired_tasks", { p_mission_id: missionId });
+    if (requeue.error?.code === "PCQ01") {
+      throw new ChefProcessStopUnconfirmedError("Récupération CHEF bloquée: arrêt du processus expiré non confirmé; intervention requise");
+    }
     assertRpc(requeue.error, "chef_requeue_expired_tasks");
 
     // Self-heal a prior transient failure that happened after the last task became verified.
@@ -93,6 +112,11 @@ export class SupabaseChefControlPlane implements ChefControlPlane {
       p_provider: input.provider,
       p_lease_seconds: input.leaseSeconds,
     });
+    if (result.error?.code === "PCQ01") {
+      // This is a persistent safety stop, not an empty queue or transient outage.
+      // Let the daemon halt instead of polling or launching another process.
+      throw new ChefProcessStopUnconfirmedError("Admission CHEF bloquée par une quarantaine persistante; intervention requise");
+    }
     assertRpc(result.error, "chef_claim_next_task");
     const row = oneRow(result.data);
     if (!row) return null;
@@ -124,6 +148,23 @@ export class SupabaseChefControlPlane implements ChefControlPlane {
       throw new Error("Task CHEF write sans allowedPaths");
     }
 
+    const capabilitySelection = row.capability_selection !== undefined && row.capability_selection !== null
+      ? normalizeChefCapabilitySelection(row.capability_selection) : undefined;
+    let userId: string | undefined;
+    if (capabilitySelection) {
+      // The task/driver snapshot cannot assert ownership. Bind capability access
+      // to the mission's canonical tenant before returning the claimed task.
+      const owner = await supabase.from("chef_missions").select("user_id").eq("id", missionId).single();
+      assertRpc(owner.error, "chef_mission_owner");
+      if (typeof owner.data?.user_id !== "string"
+        || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(owner.data.user_id)) {
+        throw new Error("Propriétaire de mission CHEF invalide");
+      }
+      userId = owner.data.user_id;
+    }
+
+    // Mission ingestion may leave branch unassigned; keep the trusted worker binding.
+    const branch = typeof row.branch === "string" && row.branch ? row.branch : this.options.branch;
     return {
       id,
       missionId,
@@ -133,10 +174,11 @@ export class SupabaseChefControlPlane implements ChefControlPlane {
       accessMode,
       fencingToken: safeInt(row.fencing_token, "fencingToken"),
       attempt: safeInt(row.attempt, "attempt"),
-      ...(typeof row.branch === "string" && row.branch ? { branch: row.branch } : {}),
+      ...(branch ? { branch } : {}),
       ...(typeof row.base_sha === "string" && row.base_sha ? { baseSha: row.base_sha } : {}),
       verificationProfiles: [...verificationProfiles],
       allowedPaths: [...allowedPaths],
+      ...(capabilitySelection ? { capabilitySelection, userId } : {}),
     };
   }
 
@@ -173,6 +215,26 @@ export class SupabaseChefControlPlane implements ChefControlPlane {
       p_output_sha: input.outputSha ?? null,
     });
     assertRpc(result.error, "chef_transition_task");
+    return result.data === true;
+  }
+
+  async quarantineProcess(taskId: string, claim: ChefEvidenceClaim, reason: string): Promise<boolean> {
+    if (!claim || typeof claim.workerId !== "string" || claim.workerId.trim().length === 0) {
+      throw new Error("Claim de quarantaine CHEF invalide");
+    }
+    const fencingToken = safeInt(claim.fencingToken, "fencingToken");
+    const attempt = safeInt(claim.attempt, "attempt");
+    if (fencingToken === 0 || attempt === 0 || typeof reason !== "string" || !reason.trim() || reason.length > 10_000) {
+      throw new Error("Quarantaine CHEF invalide");
+    }
+    const result = await supabase.rpc("chef_quarantine_process", {
+      p_task_id: taskId,
+      p_worker_id: claim.workerId,
+      p_fencing_token: fencingToken,
+      p_attempt: attempt,
+      p_reason: reason,
+    });
+    assertRpc(result.error, "chef_quarantine_process");
     return result.data === true;
   }
 
@@ -270,6 +332,9 @@ export class SupabaseChefControlPlane implements ChefControlPlane {
 
   async tryFinishMission(missionId: string): Promise<boolean> {
     const result = await supabase.rpc("chef_try_finish_mission", { p_mission_id: missionId });
+    if (result.error?.code === "PCQ01") {
+      throw new ChefProcessStopUnconfirmedError("Validation de mission CHEF bloquée par une quarantaine persistante; intervention requise");
+    }
     assertRpc(result.error, "chef_try_finish_mission");
     return result.data === true;
   }

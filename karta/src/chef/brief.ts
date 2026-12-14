@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { normalizeChefCapabilitySelection, type ChefCapabilitySelection } from "./capability-selection.js";
 
 export type ChefProvider = "auto" | "codex" | "claude" | "glm";
 export type ChefAccessMode = "read" | "write";
@@ -23,10 +24,12 @@ export interface ChefBriefTask {
   allowedPaths?: string[];
   priority?: number;
   maxAttempts?: number;
-  verificationProfiles?: string[];
-  /** Admission envelopes per attempt. Omitted means unknown, never zero. */
+  /** Conservative admission estimates; these are not provider spending limits. */
   estimatedTokens?: number;
   estimatedCostMicros?: number;
+  verificationProfiles?: string[];
+  /** Optional selection contract. Absence preserves legacy task/driver behavior. */
+  capabilitySelection?: ChefCapabilitySelection;
 }
 
 export interface ChefBrief {
@@ -111,12 +114,15 @@ export function validateChefBrief(input: ChefBrief): void {
     if (task.maxAttempts !== undefined && (!Number.isInteger(task.maxAttempts) || task.maxAttempts < 1 || task.maxAttempts > 20)) {
       throw new Error("maxAttempts invalide");
     }
-    for (const key of ["estimatedTokens", "estimatedCostMicros"] as const) {
-      const value = task[key];
+    for (const [label, value] of [
+      ["estimatedTokens", task.estimatedTokens],
+      ["estimatedCostMicros", task.estimatedCostMicros],
+    ] as const) {
       if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) {
-        throw new Error(`${key} invalide`);
+        throw new Error(`${label} invalide pour ${taskKey}`);
       }
     }
+    if (task.capabilitySelection !== undefined) normalizeChefCapabilitySelection(task.capabilitySelection);
     uniqueStrings(task.dependsOn, `dependsOn(${taskKey})`);
     const linked = uniqueStrings(task.requirementKeys, `requirementKeys(${taskKey})`);
     const verificationProfiles = uniqueStrings(task.verificationProfiles, `verificationProfiles(${taskKey})`);
@@ -161,7 +167,7 @@ export function validateChefBrief(input: ChefBrief): void {
     if (visited.has(key)) return;
     if (visiting.has(key)) throw new Error(`Cycle de dépendances détecté autour de ${key}`);
     visiting.add(key);
-    for (const dependency of tasks.get(key)?.dependsOn ?? []) visit(dependency);
+    for (const dependency of uniqueStrings(tasks.get(key)?.dependsOn, `dependsOn(${key})`)) visit(dependency);
     visiting.delete(key);
     visited.add(key);
   };
@@ -183,8 +189,8 @@ export function normalizeChefBrief(input: ChefBrief): ChefBrief {
         key: task.key.trim(),
         title: task.title.trim(),
         instructions: task.instructions.trim(),
-        dependsOn: [...(task.dependsOn ?? [])].sort(),
-        requirementKeys: [...task.requirementKeys].sort(),
+        dependsOn: uniqueStrings(task.dependsOn, `dependsOn(${task.key})`).sort(),
+        requirementKeys: uniqueStrings(task.requirementKeys, `requirementKeys(${task.key})`).sort(),
         provider: task.provider ?? "auto",
         accessMode: task.accessMode ?? "write",
         ...(task.scopeKey ? { scopeKey: task.scopeKey.trim() } : {}),
@@ -192,9 +198,11 @@ export function normalizeChefBrief(input: ChefBrief): ChefBrief {
         allowedPaths: ownedPaths(task.allowedPaths, task.key.trim()).sort(),
         priority: task.priority ?? 0,
         maxAttempts: task.maxAttempts ?? 3,
-        verificationProfiles: [...(task.verificationProfiles ?? [])].sort(),
         ...(task.estimatedTokens !== undefined ? { estimatedTokens: task.estimatedTokens } : {}),
         ...(task.estimatedCostMicros !== undefined ? { estimatedCostMicros: task.estimatedCostMicros } : {}),
+        verificationProfiles: uniqueStrings(task.verificationProfiles, `verificationProfiles(${task.key})`).sort(),
+        ...(task.capabilitySelection !== undefined
+          ? { capabilitySelection: normalizeChefCapabilitySelection(task.capabilitySelection) } : {}),
       }))
       .sort((a, b) => a.key.localeCompare(b.key)),
   };
