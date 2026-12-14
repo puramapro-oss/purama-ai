@@ -25,6 +25,33 @@ describe("CHEF deterministic verifier", () => {
     expect(existsSync(marker)).toBe(false);
   });
 
+  it("rejects an unknown later profile before starting any command", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "chef-verify-preflight-"));
+    tempDirs.push(cwd);
+    const marker = join(cwd, "should-not-exist");
+    const verifier = new CommandChefVerifier([{
+      name: "unit", kind: "test", command: process.execPath,
+      args: ["-e", `require('node:fs').writeFileSync(${JSON.stringify(marker)},'started')`],
+    }], [cwd]);
+    const result = await verifier.verify(cwd, ["unit", "unknown"]);
+    expect(result.ok).toBe(false);
+    expect(result.evidence).toEqual([]);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it("keeps the admitted profile sequence when the caller mutates its array", async () => {
+    const names = ["first", "second"];
+    const verifier = new CommandChefVerifier([
+      { name: "first", kind: "test", command: process.execPath, args: ["-e", "process.exit(0)"] },
+      { name: "second", kind: "test", command: process.execPath, args: ["-e", "process.exit(0)"] },
+    ], [process.cwd()]);
+    const pending = verifier.verify(process.cwd(), names);
+    names.splice(1, 1, "unknown");
+    const result = await pending;
+    expect(result.ok).toBe(true);
+    expect(result.evidence.map(item => item.payload.profile)).toEqual(["first", "second"]);
+  });
+
   it("fails closed if no verification profile is attached", async () => {
     const verifier = new CommandChefVerifier([], [process.cwd()]);
     await expect(verifier.verify(process.cwd(), [])).resolves.toMatchObject({ ok: false });
