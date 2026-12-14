@@ -32,5 +32,9 @@ export async function resolveAgentDefinition(agentType: AgentType, userId: strin
     }
     return buildCustomAgentDefinition(row);
   }
+  if (!Object.hasOwn(AGENT_REGISTRY, agentType)) {
+    throw new Error(`Agent statique inconnu: ${agentType}`);
+  }
+
   return AGENT_REGISTRY[agentType as StaticAgentType];
 }
