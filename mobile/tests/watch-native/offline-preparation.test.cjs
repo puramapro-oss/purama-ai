@@ -29,7 +29,7 @@ areAllSubscriptionsLoaded=true
 `;
 const pendingIsub = readyIsub.replace('defaultDataSubId=1', 'defaultDataSubId=-1');
 const fakeAdb = `#!/usr/bin/env python3
-import json,os,pathlib,subprocess,sys,time
+import json,os,pathlib,signal,subprocess,sys,time
 p=pathlib.Path(os.environ['ANDROID_PREPARATION_TEST_PLAN'])
 plan=json.loads(p.read_text())
 state_path=p.with_name('state.json')
@@ -41,7 +41,15 @@ if args[:1]==['-s']:
 if not state['calls']:state['settings'].update(plan.get('settings',{}))
 state['calls'].append({'args':args,'serial':serial})
 occurrence=sum(call['args']==args for call in state['calls'])
-state_path.write_text(json.dumps(state))
+def persist_state():
+ temporary=state_path.with_name('state.'+str(os.getpid())+'.tmp')
+ with temporary.open('w') as output:
+  if args==plan.get('interruptStateAt'):
+   output.write('{');output.flush()
+   os.kill(os.getpid(),signal.SIGKILL)
+  json.dump(state,output)
+ temporary.replace(state_path)
+persist_state()
 if args==plan.get('delayAt') and occurrence==plan.get('delayAtOccurrence',occurrence):
  sys.stdout.write('partial before timeout\\n');sys.stdout.flush()
  time.sleep(5)
@@ -84,7 +92,26 @@ elif args==['reverse','--remove-all']:
  pass
 else:
  sys.stderr.write('Unexpected synthetic ADB command');sys.exit(99)
-state_path.write_text(json.dumps(state))
+persist_state()
+`;
+
+const runDataControlUnit = `import importlib.util,json,pathlib,sys
+sys.dont_write_bytecode=True
+spec=importlib.util.spec_from_file_location('android_preparation_test_unit',sys.argv[1])
+module=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+directory=pathlib.Path(sys.argv[2])/'network-preparation'
+directory.mkdir(parents=True,exist_ok=False)
+preparation=module.Preparation(directory,sys.argv[3],float(sys.argv[4]),False)
+injected={'emulatorVerified':True,'dataReadinessStatus':'READY'}
+preparation.receipt['emulatorVerified']=injected['emulatorVerified']
+preparation.receipt['dataReadiness']={'status':injected['dataReadinessStatus']}
+outcome={'unitOnly':True,'injectedPreconditions':injected,'caught':None}
+try:
+ preparation.run('controls/data-disable',['shell','svc','data','disable'],mutation=True)
+except module.PreparationError as error:
+ outcome['caught']={'reason':error.reason,'command':error.command}
+print(json.dumps(outcome))
 `;
 
 function execute(plan = {}, options = {}) {
@@ -95,6 +122,7 @@ function execute(plan = {}, options = {}) {
     fs.writeFileSync(path.join(bin, 'adb'), fakeAdb, { mode: 0o700 });
     const planPath = path.join(root, 'plan.json');
     fs.writeFileSync(planPath, JSON.stringify({ defaultIsub: readyIsub, ...plan }));
+    if (options.initialState !== undefined) fs.writeFileSync(path.join(root, 'state.json'), options.initialState);
     const artifacts = path.join(root, 'artifacts');
     const evidence = path.join(artifacts, 'network-preparation');
     if (options.existing) {
@@ -105,7 +133,9 @@ function execute(plan = {}, options = {}) {
       '--timeout-seconds', String(options.timeout ?? 8)];
     if (options.inspectOnly) args.push('--inspect-only');
     const started = performance.now();
-    const result = spawnSync('python3', args, {
+    const result = spawnSync('python3', options.directDataControl
+      ? ['-c', runDataControlUnit, helper, artifacts, options.runId ?? runId, String(options.timeout ?? 8)]
+      : args, {
       encoding: 'utf8', timeout: 12000,
       env: { ...process.env, PATH: bin + path.delimiter + process.env.PATH,
         ANDROID_SERIAL: options.serial ?? 'emulator-5554', ANDROID_PREPARATION_TEST_PLAN: planPath },
@@ -113,7 +143,10 @@ function execute(plan = {}, options = {}) {
     const wallSeconds = (performance.now() - started) / 1000;
     assert.equal(result.error, undefined, String(result.error));
     const statePath = path.join(root, 'state.json');
-    const calls = fs.existsSync(statePath) ? JSON.parse(fs.readFileSync(statePath, 'utf8')).calls : [];
+    const rawState = fs.existsSync(statePath) ? fs.readFileSync(statePath, 'utf8') : null;
+    const calls = rawState === null ? [] : JSON.parse(rawState).calls;
+    const pendingSnapshots = fs.readdirSync(root).filter(name => /^state\.\d+\.tmp$/.test(name))
+      .map(name => ({ name, contents: fs.readFileSync(path.join(root, name), 'utf8') }));
     const receiptPath = path.join(evidence, 'receipt.json');
     const rawReceipt = fs.existsSync(receiptPath) ? fs.readFileSync(receiptPath, 'utf8') : null;
     const receipt = rawReceipt && !options.existing ? JSON.parse(rawReceipt) : null;
@@ -127,7 +160,7 @@ function execute(plan = {}, options = {}) {
         assert.equal(createHash('sha256').update(bytes).digest('hex'), command[stream + 'Sha256']);
       }
     }
-    return { exit: result.status, receipt, rawReceipt, calls, raw, wallSeconds,
+    return { exit: result.status, receipt, rawReceipt, calls, raw, wallSeconds, rawState, pendingSnapshots,
       stdout: result.stdout, stderr: result.stderr };
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
@@ -213,13 +246,72 @@ test('zero exit with unexpected stderr is preserved as a control failure', () =>
   assert.equal(receipt.commands.find(command => command.name === receipt.failedCommand).exitCode, 0);
 });
 
-test('blocked ADB control consumes only the remaining global budget and preserves partial output', () => {
-  const { exit, receipt, raw, wallSeconds } = execute({ delayAt: dataDisable }, { timeout: 1.3 });
+test('blocked initial ADB dispatch consumes the global budget without mutation', () => {
+  const guard = ['shell', 'getprop', 'ro.kernel.qemu'];
+  const { exit, receipt, calls, raw, wallSeconds } = execute({ delayAt: guard }, { timeout: 1.3 });
   assert.equal(exit, 23);
+  assert.equal(receipt.status, 'FAIL');
   assert.equal(receipt.reason, 'command_timeout');
-  assert.equal(receipt.failedCommand, 'controls/data-disable');
+  assert.equal(receipt.failedCommand, 'identity/emulator');
+  assert.equal(receipt.emulatorVerified, false);
+  assert.equal(receipt.mutationAttempted, false);
+  assert.equal(receipt.networkVerified, false);
+  assert.equal(receipt.commands.length, 1);
+  assert.equal(receipt.commands[0].exitCode, -9);
   assert.equal(raw[receipt.failedCommand].stdout.toString(), 'partial before timeout\n');
-  assert.ok(wallSeconds < 2.0, 'One global deadline includes all diagnostics and controls');
+  assert.deepEqual(calls, [{ args: guard, serial: 'emulator-5554' }]);
+  assert.deepEqual(mutationCalls(calls), []);
+  assert.ok(wallSeconds < 2.0, 'One global deadline includes the command, cleanup and receipt');
+});
+
+test('direct DATA control preserves partial output and is reaped within the global budget', () => {
+  const { exit, receipt, calls, raw, stdout, wallSeconds } = execute(
+    { delayAt: dataDisable }, { timeout: 1.3, directDataControl: true });
+  assert.equal(exit, 0, 'The unit driver completed; this is not a CLI success result');
+  const unit = JSON.parse(stdout);
+  assert.equal(unit.unitOnly, true);
+  assert.deepEqual(unit.injectedPreconditions, { emulatorVerified: true, dataReadinessStatus: 'READY' });
+  assert.deepEqual(unit.caught, { reason: 'command_timeout', command: 'controls/data-disable' });
+  assert.equal(receipt.status, 'IN_PROGRESS', 'Preparation.run checkpoints without finalizing main');
+  assert.equal(receipt.timeoutSeconds, 1.3);
+  assert.equal(receipt.mutationAttempted, true);
+  assert.equal(receipt.networkVerified, false);
+  assert.equal(receipt.commands.length, 1);
+  const command = receipt.commands[0];
+  assert.equal(command.name, 'controls/data-disable');
+  assert.deepEqual(command.command, ['adb', '-s', 'emulator-5554', ...dataDisable]);
+  assert.equal(command.mutation, true);
+  assert.equal(command.failure, 'command_timeout');
+  assert.equal(command.exitCode, -9);
+  assert.equal(raw[command.name].stdout.toString(), 'partial before timeout\n');
+  assert.deepEqual(receipt.failures, [{ command: 'controls/data-disable', reason: 'command_timeout' }]);
+  assert.deepEqual(calls, [{ args: dataDisable, serial: 'emulator-5554' }]);
+  assert.ok(wallSeconds < 2.0, 'The unit retains the real global deadline and kill/reap boundary');
+});
+
+test('an interrupted synthetic state write preserves prior JSON and reaps the writer', () => {
+  const initialState = JSON.stringify({ calls: [], settings: {} }) + '\n';
+  const { exit, receipt, calls, rawState, pendingSnapshots } = execute({
+    interruptStateAt: ['shell', 'getprop', 'ro.kernel.qemu'],
+  }, { initialState });
+  assert.equal(exit, 23);
+  assert.equal(receipt.status, 'FAIL');
+  assert.equal(receipt.reason, 'command_failed');
+  assert.equal(receipt.failedCommand, 'identity/emulator');
+  assert.equal(receipt.emulatorVerified, false);
+  assert.equal(receipt.mutationAttempted, false);
+  assert.equal(receipt.networkVerified, false);
+  assert.equal(receipt.commands.length, 1);
+  assert.equal(receipt.commands[0].exitCode, -9);
+  assert.equal(receipt.commands[0].failure, 'command_failed');
+  assert.equal(rawState, initialState);
+  assert.deepEqual(JSON.parse(rawState), { calls: [], settings: {} });
+  assert.deepEqual(calls, []);
+  assert.equal(pendingSnapshots.length, 1);
+  assert.equal(pendingSnapshots[0].contents, '{');
+  const pid = Number(pendingSnapshots[0].name.match(/^state\.(\d+)\.tmp$/)[1]);
+  assert.ok(Number.isSafeInteger(pid) && pid > 0);
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
 });
 
 test('a child retaining inherited pipes cannot outlive the global ADB budget', () => {

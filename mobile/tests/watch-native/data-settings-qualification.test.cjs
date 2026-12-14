@@ -94,6 +94,23 @@ else:
 state_path.write_text(json.dumps(state))
 `;
 
+// Only this test bootstrap expires the shared deadline at a verified read boundary.
+// The production helper and its bounded process runner are imported unchanged.
+const expireBeforeDisplay = `import importlib.util,sys
+spec=importlib.util.spec_from_file_location('qualification',sys.argv[1])
+qualification=importlib.util.module_from_spec(spec);spec.loader.exec_module(qualification)
+original_run=qualification.Qualification.run
+def expire_before_display(self,name,arguments,*args,**kwargs):
+ if name=='ui/01/display' and arguments==qualification.shell('wm','size'):
+  marker=self.receipt.setdefault('testOnlyDeadlineInjection',{'count':0})
+  marker.update(count=marker['count']+1,name=name,arguments=arguments)
+  self.deadline=qualification.time.monotonic()
+ return original_run(self,name,arguments,*args,**kwargs)
+qualification.Qualification.run=expire_before_display
+sys.argv=[sys.argv[1],*sys.argv[2:]]
+raise SystemExit(qualification.main())
+`;
+
 function execute(plan = {}, options = {}, inspect) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'purama-data-settings-'));
   try {
@@ -125,7 +142,9 @@ function execute(plan = {}, options = {}, inspect) {
     const env = { ...process.env, PATH: bin + path.delimiter + process.env.PATH,
       ANDROID_SERIAL: options.serial ?? 'emulator-5554', PURAMA_SETTINGS_TEST_PLAN: planPath };
     const started = performance.now();
-    const result = spawnSync('python3', args, { env, encoding: 'utf8', timeout: 12000 });
+    const pythonArgs = options.expireBeforeDisplay
+      ? ['-B', '-c', expireBeforeDisplay, ...args.slice(1)] : args;
+    const result = spawnSync('python3', pythonArgs, { env, encoding: 'utf8', timeout: 12000 });
     assert.equal(result.error, undefined, String(result.error));
     const receiptPath = path.join(artifacts, 'data-settings-qualification', 'receipt.json');
     const receipt = fs.existsSync(receiptPath) ? JSON.parse(fs.readFileSync(receiptPath, 'utf8')) : null;
@@ -281,11 +300,31 @@ test('checked=true and a general default of 1 never replace the actual default D
 });
 
 test('bounded ADB timeout retains the receipt and cannot trigger a late UI click', () => {
-  const result = execute({ delayAt: ['shell', 'wm', 'size'] }, { timeout: 1.2 });
+  const result = execute({ delayAt: ['get-serialno'] }, { timeout: 1.2 });
   assertFailure(result);
   assert.equal(clicks(result).length, 0);
   assert.ok(result.receipt.commands.some(command => command.failure === 'command_timeout'));
+  assert.equal(result.receipt.reason, 'command_timeout');
+  assert.equal(result.receipt.commands.length, 1);
+  assert.equal(result.receipt.commands[0].name, 'identity/serial');
+  assert.equal(result.receipt.commands[0].failure, 'command_timeout');
+  assert.deepEqual(result.calls.map(call => call.args), [['get-serialno']]);
   assert.ok(result.seconds < 2.0, String(result.seconds));
+});
+
+test('global deadline before display dispatch retains the receipt without a timeout or UI click', () => {
+  const result = execute({}, { expireBeforeDisplay: true });
+  assertFailure(result, 'qualification_deadline');
+  assert.deepEqual(result.receipt.testOnlyDeadlineInjection, {
+    count: 1, name: 'ui/01/display', arguments: ['shell', 'wm size'],
+  });
+  assert.equal(clicks(result).length, 0);
+  assert.deepEqual(result.calls.at(-1).args, ['shell', 'dumpsys', 'window', 'displays']);
+  assert.equal(result.calls.some(call => call.args.join(' ') === 'shell wm size'), false);
+  assert.equal(result.receipt.commands.some(command => command.name === 'ui/01/display'), false);
+  assert.ok(result.receipt.commands.every(command => command.failure === null));
+  assert.equal(result.receipt.commands.some(command => command.failure === 'command_timeout'), false);
+  assert.ok(result.seconds < 6.5, String(result.seconds));
 });
 
 for (const [name, field, reason] of [['stderr', 'stderrAt', 'unexpected_command_stderr'],
