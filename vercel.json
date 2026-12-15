@@ -8,6 +8,7 @@
   ],
   "git": {
     "deploymentEnabled": {
+      "feat/iao-prospect-sites-20261215": false,
       "audit/aether-karta-consolidation-20261110": false,
       "fix/iao-resolver-promotion-20261214": false,
       "feat/iao-native-tool-discovery-20261201": false,
