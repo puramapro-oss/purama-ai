@@ -1,5 +1,6 @@
 import { isIP } from 'node:net';
 import { renderProject } from './render.mjs';
+import { resolveArt } from './art.mjs';
 
 // Offline build step only. The caller must verify the owner's approval of the
 // exact profile, origin, content rights and destinations using approvalRef. No
@@ -104,8 +105,8 @@ nav{display:flex;flex-wrap:wrap;column-gap:18px}
 footer{flex-wrap:wrap}
 `;
 
-export function buildDelivery(profile) {
-  fields(profile, ['name','kind','sector','city','products','locale','origin','approvalRef','summary','location','hours','services','links']);
+export function buildDelivery(profile, registry) {
+  fields(profile, ['name','kind','sector','city','products','locale','origin','approvalRef','summary','location','hours','services','links','designRef']);
   const {name,kind,sector,city,products,locale='fr',links,services} = profile;
   const origin = baseOrigin(profile.origin);
   text(profile.approvalRef);
@@ -144,20 +145,25 @@ export function buildDelivery(profile) {
   // Only shared design assets and the scoped install manifest are copied.
   // Private or mutable material is never cached by a service worker here.
   const assets = renderProject({name,kind,sector,city,products,locale});
+  const art = resolveArt(profile, registry);
   const result = {};
   for(const p of products) {
     const file = s => p + '/' + s;
     const app = p === 'app';
     const alt = app ? 'site' : 'app';
     const jump = products.includes(alt) ? '<a href="../'+alt+'/index.html">'+(app ? 'Voir le site' : 'Ouvrir l’application')+'</a>' : '';
-    result[file('icon.svg')] = assets[file('icon.svg')];
-    result[file('style.css')] = assets[file('style.css')] + styles;
+    result[file('icon.svg')] = art.icon;
+    result[file('art.svg')] = art.artwork;
+    result[file('style.css')] = assets[file('style.css')] + styles + art.css;
     result[file('main.js')] = '(' + filters.toString() + ')();\n';
-    if(app) result[file('manifest.webmanifest')] = assets[file('manifest.webmanifest')];
+    if(app) result[file('manifest.webmanifest')] = JSON.stringify({
+      ...JSON.parse(assets[file('manifest.webmanifest')]),theme_color:art.ink,background_color:art.paper,
+    });
     result[file('index.html')] = `<!doctype html>
 <html lang="${locale}">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="${art.ink}">
 <meta name="referrer" content="no-referrer"><meta name="description" content="${summary}">
 <title>${brand} · ${place}</title>
 <link rel="icon" href="./icon.svg"><link rel="stylesheet" href="./style.css">
@@ -167,7 +173,7 @@ ${app ? '<link rel="manifest" href="./manifest.webmanifest">' : ''}
 <header><div class="brand"><img src="./icon.svg" alt=""><div>${brand}<small>${place}</small></div></div>
 <nav aria-label="Accès rapides">${support}${members}</nav></header>
 <main>
-<section class="intro"><span class="kicker">${place}</span><img class="art" src="./icon.svg" alt="">
+<section class="intro"><span class="kicker">${place}</span><img class="art" src="./art.svg" alt="">
 <h1>${brand}</h1><p>${summary}</p>
 <p><strong>Accueil</strong><br>${location}</p><p><strong>Horaires</strong><br>${hours}</p>${booking}</section>
 <section><h2>${kind === 'association' ? 'Nos activités' : 'Nos services'}</h2>

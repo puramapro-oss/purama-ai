@@ -55,7 +55,12 @@ function escapeHTML(s) {
   return String(s).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[ch]);
 }
 
-function motif(sector, ink, accent) {
+export function sectorColors(sector) {
+  const {ink,accent}=missions[sector];
+  return {ink,accent};
+}
+
+export function motif(sector, ink, accent) {
   const spokes = Array.from({length:24},(_,n) => '<path transform="rotate('+n*15+')" d="M-5 0L6 -81"/>').join('');
   const petals = Array.from({length:8},(_,n) => '<path transform="rotate('+n*45+')" d="M0 -3Q-42 -46 0 -89Q42 -46 0 -3Z"/>').join('');
   const shapes = {
